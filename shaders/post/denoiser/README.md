@@ -12,6 +12,9 @@ known neighbors supply missing sigma estimates before actual-weight propagation;
 retain their light while bypassing variance-based rejection. Geometry rejection
 remains active. Temporal response falls back to the ordinary history update.
 Prepared/Filtered debug views show unknown uncertainty in neutral gray.
+Variance diagnostics bypass vignette, entity overlays, bloom, exposure and
+scene tone mapping; their only display transform is the sRGB encoding. This
+keeps unknown gray from appearing as white speckles at high exposure.
 See [ingress guard and validation](../../../doc/uncertainty_ingress_guard.md).
 
 The normalized constant-correlation estimator is bounded by its endpoint
@@ -19,9 +22,39 @@ sigmas, including the existing known-sigma donor. Its final conversion permits
 a narrow FP32 overshoot at the FP16 sigma cap; the general variance ingress
 remains strict. See [sigma/ray measurements and the cap proof](../../../doc/bench_sigma_ray_analysis.md).
 
-Temporal resolve uses direct Bures estimator-variance propagation over the
-final A-Trous current estimate and reprojected denoised history. See
-[the current trial and validation](../../../doc/estimator_variance_trial.md).
+Temporal response is decided before the main six-pass denoiser. Variance
+preparation first inserts the independent current observation into the
+reprojected raw moments with `beta=1/(1+N_eff)`. The mean, second moment and
+Kish count are updated together, giving `N_eff'=N_eff+1`. Observation variance
+`V_mc` is evaluated and finite-sample corrected at each pixel before the
+geometry-aware kernel averages known variances. Donors require `N_eff'>1`;
+a single zero observation is not a known-zero noise estimate. Only when no
+sufficiently weighted known donor exists does preparation pool raw moments
+and Kish counts as a warmup proxy. This avoids counting different pixels'
+mean lighting as temporal noise once temporal variances are available.
+The reconstructed `V_mc` is attached to an independent Raw RT gate estimator. A
+three-stage NRD `g_Special8` chain filters that estimator. The three radii are
+12.6/12.6/25.2 pixels (the REBLUR 1/1/2 distribution, half the former radii).
+Each pixel, frame and stage hashes its own rotation angle to break up coherent
+snapped-texel patterns at geometry edges. Its full MaxEnt light
+distance supplies the light-rejection numerator. Gate rejection always uses
+the filtered observation scale
+`V_mc,center + V_mc,sample`, equivalent to `N_eff=1`; historical sample count
+cannot collapse this branch's receptive field.
+
+At the end of the gate chain, `d^2` compares the filtered current estimator
+`C_G` with reprojected filtered history `H`. Under the explicit independent
+current/history assumption its tolerance is `V_delta=V_G+V_H`. With
+`beta=max(reprojectionFloor,1/(1+N_eff))`, the continuous response is
+`alpha=beta+(1-beta) lambda d^2/(V_delta+lambda d^2)`. There is no hypothesis
+test, hard threshold, observed-difference variance estimate, intrinsic variance,
+or endpoint covariance term. The same alpha commits all raw
+moments and the Kish count. That committed state, with
+`V_est=V_mc/N_eff`, enters the main denoiser in the same frame.
+The main seed uses the original center observation sigma in gate `CoCg.y`
+when known. If it is unknown, it uses the gate's recovered observation sigma
+in `CoCg.x` under the existing local-stationarity donor assumption. It never
+uses the gate's filtered estimator sigma as raw observation uncertainty.
 
 The encoder stores linear moment state `(E[R u], E[R], sqrt(E[R²]), N_eff)`. The filtered mean remains linear. Light differences use the Bures--Wasserstein geometry of its `2x2` PSD embedding, and MC variance uses the alpha=1 `g^-3` family only to close the missing `R²`-weighted angular moments. Lighting decoding remains a separate operation.
 
@@ -29,76 +62,67 @@ The encoder stores linear moment state `(E[R u], E[R], sqrt(E[R²]), N_eff)`. Th
 
 | Composite | Domain | Operation | Reads | Writes |
 | --- | --- | --- | --- | --- |
-| 1 | Diffuse | Temporal reprojection/proposal | Raw and previous histories | swap state, filtered reprojection, `c6` raw reprojection |
-| 50 | Diffuse | Variance preparation | swap proposal, Raw RT, geometry | `c3` geometry, `c4` signal, scratch A |
-| 51–55 | Diffuse | A-Trous steps 1–16 | `c3`, `c4/c5` proposal, scratch A/B | opposite `c4/c5` proposal and scratch A/B |
-| 56 | Diffuse | A-Trous step 32 | `c3`, `c5` proposal, scratch B | final independent-current estimator in scratch A; selected filtered-variance diagnostic |
-| 58 | Diffuse | Resolve | `c6`, scratch A, Raw RT and reprojection scratch | accepted diffuse histories and denoised guide |
-| 59 | Reflection | Raw input adapter | RT reflection and geometry | `c6` Raw reflection |
-| 61 | Reflection | Temporal reprojection/proposal | `c6`, previous histories | `c4` proposal, `c5` raw reprojection, filtered reprojection scratch |
-| 63 | Reflection | History staging | `c5` and reprojection scratch | reflection N1/N2 staging |
-| 65 | Reflection | Variance preparation | `c4`, `c6`, geometry | `c3` geometry, `c5` signal, scratch A |
-| 66–70 | Reflection | A-Trous steps 1–16 | `c3`, `c4/c5` proposal, scratch A/B | opposite `c4/c5` proposal and scratch A/B |
-| 71 | Reflection | A-Trous step 32 | `c3`, `c4` proposal, scratch B | final independent-current estimator in scratch A; selected filtered-variance diagnostic |
-| 72 | Reflection | Resolve | `c6`, scratch A, geometry and staged histories | all accepted reflection histories and public reflection output |
+| 50 | Diffuse | Gate variance preparation | reprojected temporal moments, current Raw RT and geometry | `c3` geometry, `c4` Raw RT + temporally estimated `V_mc` |
+| 51-53 | Diffuse | Gate NRD `g_Special8`, radii 12.6/12.6/25.2 | `c3`, alternating `c4/c5` | opposite `c4/c5`; gate current in `c5` |
+| 54 | Diffuse | Gate resolve and temporal commit | `c5`, Raw RT, reprojected raw/filtered histories | raw history, `c4` committed main input |
+| 55-60 | Diffuse | Main A-Trous steps 1/2/4/8/16/32 | `c3`, alternating `c4/c5` | opposite `c4/c5`; final output in `c4` |
+| 61 | Diffuse | Publish | `c4`, committed metadata | final filtered history and denoised guide |
+| 62 | Reflection | Raw input adapter | RT reflection and geometry | `c6` Raw reflection |
+| 63 | Reflection | History reprojection | `c6`, previous histories | `c5` raw reprojection, filtered reprojection scratch |
+| 64 | Reflection | History staging | `c5` and reprojection scratch | reflection N1/N2 staging |
+| 65 | Reflection | Gate variance preparation | staged temporal moments, current `c6` Raw RT and geometry | `c3` geometry, `c5` Raw RT + temporally estimated `V_mc` |
+| 66-68 | Reflection | Gate NRD `g_Special8`, radii 12.6/12.6/25.2 | `c3`, alternating `c5/c4` | opposite `c5/c4`; gate current in `c4` |
+| 69 | Reflection | Gate resolve and temporal commit | `c4`, `c6`, staged and filtered histories | raw history, `c5` committed main input |
+| 70-75 | Reflection | Main A-Trous steps 1/2/4/8/16/32 | `c3`, alternating `c5/c4` | opposite `c5/c4`; final output in `c5` |
+| 76 | Reflection | Publish | `c5`, geometry and committed history | final filtered history and public reflection |
 
-`c3` and `c6` are reused only after the diffuse domain has completed. Scratch A
-is the existing RGBA32F `bloomAtlas` image; scratch B is `bloomBlur`. Both domains
-use this same mapping and execute serially. Variance preparation initializes A,
-the six spatial steps alternate A/B, and resolve consumes the final A. No pass
-reads a neighborhood from the image it writes. The host must make image writes
-visible to subsequent texture fetches at each pass boundary.
+Every spatial pass reads geometry and one signal, then writes one signal. The
+gate record carries four current-light moments, propagated estimator sigma,
+virtual distance, and filtered observation sigma `sqrt(V_mc)` in CoCg.x. The main record
+carries all six lighting components plus sigma and virtual distance.
+No denoiser pass uses `bloomAtlas` or `bloomBlur`; those images belong to bloom.
+`scratch_io.glsl` remains only for archived dual-stream audit fixtures. `c3` and
+`c6` are reused after diffuse resolve. Image writes must be visible to subsequent
+texture fetches at every pass boundary; neighborhood reads never alias writes.
 
-`scratch_io.glsl` stores signal words through `imageStore` and retrieves them
-with `texelFetch`, bypassing texture filtering. Each word holds two finite FP16
-values. Adding `0x00800000u` before `uintBitsToFloat` maps it to a finite normal
-FP32 representation; `floatBitsToUint` followed by integer subtraction restores
-the original bits. This prevents subnormal flushing from destroying the signal.
-These image values are transport bits during denoising: float arithmetic,
-filtered sampling and color conversion would violate this storage contract.
+The two spatial algorithms are separate. `result/` owns the six-pass
+1/2/4/8/16/32 schedules, result accumulator, estimator-variance rejection and
+its six correlation constants. `gate/` owns the NRD `g_Special8` 1/1/2
+schedule and pixel/frame/stage hash rotations, observation-variance rejection, gate accumulator
+and its three correlation constants. Diffuse
+and reflection each use thin adapters over both unified implementations. The
+only shared filtering code is `spatial_filter_common.glsl`, which contains
+geometry/virtual-plane mechanics and correlation-free weighted-variance
+arithmetic.
 
-Both streams retain the generic 16-byte `uvec4` signal layout, but carry only
-the fields required by their spatial role. This is common to both domains:
-
-| Spatial stream | Live fields | Canonical zero fields | Consumer |
-| --- | --- | --- | --- |
-| Proposal | `maxEntY`, estimator sigma, `virtualDistance` | `CoCg` | Shared tap weights, virtual geometry and the next proposal |
-| Independent current | `maxEntY`, `CoCg`, estimator sigma | `virtualDistance` | Next current estimate and final temporal resolve |
-
-Variance preparation (50/65) writes these zeros before the first spatial step;
-each subsequent step preserves them. The proposal accumulator has no chroma,
-and the current accumulator has no virtual-distance statistic. This removes
-unused arithmetic and live values without shrinking the signal ABI or changing
-persistent history layouts. Resolve derives its published distance from the
-existing geometry/history contract; it does not consume current scratch distance.
-Step 32 publishes only current, as shown in the scheduling table.
-
-After resolve 72, neither scratch image has a denoiser consumer. Bloom 90/91
-overwrites its valid LOD rectangles in `bloomAtlas`; 92/93 then use the two images
-for ordinary FP32 Gaussian filtering. Bloom's valid filter contributions must
-come from those overwritten rectangles, with the existing per-LOD boundary rules
-excluding residual scratch outside them. The image handoff requires no extra
-allocation or copy. See [the 1080p profile changes](../../../doc/bench1080_optimization.md).
+Ray1 prepares diffuse raw and filtered reprojections before composite50;
+reflection performs its own surface/virtual reprojection in composite63. Gate
+resolve computes `beta=max(reprojectionFloor,1/(1+N_eff))`, then raises it
+with the continuous gate response before the main filter. Light-on and light-off response
+therefore affect the visible result in the current frame. Debug views 23/36
+show the baseline beta.
 
 ## Ownership and statistical invariants
 
-Spatial estimator variance uses the existing overlap correlations
+Result-filter estimator variance uses the existing overlap correlations
 (0, 0.09184833, 0.12613998, 0.13781854, 0.14262104, 0.14655028) as trial
 initial values. They were calibrated for the earlier variance policy and
 require recalibration for the new adaptive weights.
 
-- Diffuse resolve (58) is the only accepted diffuse-history commit point; temporal swap data is provisional.
-- Reflection resolve (72) is the only accepted reflection-history commit point. Composite 63 temporarily stages raw reprojection in N1/N2, and composite 71 has no hidden history publication.
-- Both spatial estimators share tap acceptance and validity. The final independent-current record supplies resolve validity as well as its estimate; neither resolve reads a final proposal image.
+- Diffuse gate resolve (54) is the accepted raw-history commit point; temporal swap data before it is provisional. Composite 61 publishes filtered history.
+- Reflection gate resolve (69) is the accepted raw-history commit point. Composite 64 temporarily stages raw reprojection in N1/N2, and composite 76 publishes filtered history.
+- One spatial lighting signal owns tap acceptance and validity. Resolve reads its final colortex4 (diffuse) or colortex5 (reflection) output.
 - Raw RT updates raw moments, `sqrt(E[R²])`, and Kish `N_eff`; the visible result always comes from the spatially filtered branch.
-- `currentAlpha = 1` publishes the final independently A-Trous-filtered center result and updates raw Kish `N_eff` to 1.
-- `standardDeviation` stores sqrt(estimator variance) at every A-Trous boundary. Preparation divides the selected observation variance by the center raw temporal count once; independent-current starts with N=1. Each pass propagates actual squared weights with a constant-correlation overlap closure.
+- `currentAlpha = 1` resets raw Kish `N_eff` to 1 for the next frame. Visible output always remains this frame's final A-Trous result.
+- `standardDeviation` stores sqrt(estimator variance) at every spatial boundary. Gate preparation starts at `sqrt(V_mc)`; gate resolve divides the preserved observation sigma by `sqrt(N_eff)` once for the main seed. Each main pass propagates actual squared weights with its existing constant-correlation overlap closure.
 - A-Trous light rejection uses squared Bures distance divided by `V_est,center + V_est,sample`. Both numerator and denominator scale linearly with radiance; endpoint cross-covariance is approximated as zero.
 - Each A-Trous step uses the same configured light sensitivity. Fixed cumulative confidence multipliers and filtered/spatial Neff propagation have been removed.
-- Short-history variance preparation linearly reconstructs neighboring temporal `E[R u]`, `E[R]` and `E[R²]` with the geometry kernel, then evaluates the Bures variance closure once on the pooled population. This ordering preserves between-pixel directional spread. Kish `N_eff` is reconstructed separately as `W²/sum(w_i²/N_i)` and supplies the finite-history correction. Raw RT supplies only the independent-current signal; it is not the spatial variance population.
-- Temporal response consumes the final independent-current estimator and reprojected filtered history, including their stored estimator sigmas directly. Temporal sigma propagates squared blend weights under an independence approximation. Raw temporal Kish count controls the baseline alpha only.
-- Filtered history is updated directly as `H_filtered <- mix(H_filtered, C_final_atrous, currentAlpha)`. Raw history independently mixes reprojected raw moments with Raw RT using the same alpha, so spatial filtering never contaminates `E[R²]` or raw Kish `N_eff`.
-- Spatial geometry retains raw Kish count in its existing ABI. Light rejection no longer divides uncertainty by this count; material boundaries are not a denoiser rejection condition.
+- Variance preparation averages known temporal observation variances, each evaluated with its own finite-history correction before pooling. Only neighborhoods without sufficiently weighted known donors use pooled temporal `E[R u]`, `E[R]`, `E[R²]` and Kish `N_eff=W²/sum(w_i²/N_i)`. This warmup proxy can include spatial signal variation and assumes local stationarity; it is not an independent measurement of same-pixel temporal noise.
+- Gate spatial rejection compares neighboring independent-current gate estimates. Its denominator always uses un-divided observation variances, so `N_eff -> infinity` does not reduce gate support.
+- Gate estimator variance uses correlations `(0, 0.01352586, 0.02282708)` for the randomized `g_Special8` 1/1/2 schedule at base radius 12.6. `tools/estimate_gate_pass_correlations.py` expands actual GPU-snapped taps into raw-pixel weights and fits the recursive closure to homogeneous unit-noise variance over 64 frames and 16 centers. A separate 32-frame holdout gives mean prediction ratios `(1, 0.997654, 1.000650)`. Geometry and adaptive light rejection remain outside this structural calibration; it does not establish game-scene covariance or visual stability.
+- Temporal response compares `C_G` and `H` with `d²` and `V_G+V_H`, then applies `alpha=beta+(1-beta) lambda d²/(V_G+V_H+lambda d²)`. Gate resolve uses this alpha to mix reprojected raw moments with Raw RT, update `E[R²]` and Kish `N_eff`, and construct the main input with `V_mc/N_eff`.
+- Filtered history is updated directly as `H_filtered <- D_final_atrous`. Because the main input is the alpha-committed raw mean, raw and filtered state use the same temporal response weight.
+- Spatial geometry keeps the existing ABI but carries a valid unit count for both gate and main chains. Estimator scaling lives entirely in signal sigma; material boundaries are not a denoiser rejection condition.
 - `rootMeanY2` always means `sqrt(E[R²])`.
 - `E[R u]`, `E[R]`, `CoCg`, and `E[R²]` are linear encoder/latent moments. Every temporal, reprojection, branch, and spatial moment combination is a normalized weighted sum; uncertainty propagation, Kish `N_eff`, and the read-only Bures variance closure are nonlinear.
 - MC observation variance is derived read-only from `(E[R u], E[R], E[R²], N_eff)`. The empirical `E[R²]` retains radial firefly energy; the `g^-3` joint model supplies `E[R²u]` and `E[R²uu^T]`. The result must never be inverted to reconstruct `E[R²]`, and realizability projection remains local to distance/closure evaluation rather than modifying history.
@@ -106,20 +130,35 @@ require recalibration for the new adaptive weights.
 - Diffuse reprojection uses the tangent-plane footprint and normalized bilinear moment weights. Its area Jacobian reduces raw Neff and inflates stored estimator variance for footprint loss. Filtered-history reconstruction uses correlation 1, as does the surface/virtual branch mixture, to account conservatively for overlap in a fixed metric.
 - Reflection hit distance is a per-frame virtual-motion tracking guide. It is never mixed with the lighting alpha.
 - Exact delta mirrors accept only virtual-motion history; failed virtual reprojection resets history instead of falling back to surface motion.
-- The tuned temporal response in `temporal_response.glsl` is part of the current behavior and must not be silently changed.
-- Fixed estimator and provisional-pipeline constants live in `internal_constants.glsl`; they are code invariants, not shader-pack options.
+- The temporal response is a bounded function of the independently filtered gate current, reprojected filtered history, and their estimator variances. Changes to it require validation and explicit documentation.
+- Fixed estimator and pipeline constants live in `internal_constants.glsl`; they are code invariants, not shader-pack options.
 
-The estimator-variance trial preserves workgroup sizes, signal formats and
-A-Trous pass count. Following the earlier PG removal, moving independent-current
-scratch to the existing bloom images reduces the diffuse SSBO from ten to eight
-`uvec4` planes: 160 to 128 bytes per allocated pixel. Planes N0–N7 retain their
-raw light, history, surface and denoised-history layouts; the two transient
-SSBO planes are removed. Allocation dimensions still follow `shaders.properties`.
+The main chain preserves its image formats, spatial weights, and six A-Trous
+steps. The gate adds three 8x8 `g_Special8` dispatches and one resolve dispatch per
+domain while reusing `colortex3/4/5` and existing history planes. Buffer-object
+sizes and persistent raw, geometry, and filtered-history layouts remain intact.
 
 ## Numerical audit
 
-Run python -B tools/audit_estimator_variance.py --compile for the current
-covariance, FP16, multikernel and shader checks. The previous
+Run `python tools/audit_variance_edges.py --require-zero` for deterministic
+two-surface and small bright-patch counterexamples. The actual GPU stages
+50-60 must retain exactly zero variance through preparation, gate and main
+filtering, including black pixels, depth discontinuities and partial groups.
+The same audit checks a nonzero-noise case against a scalar variance oracle
+and retains the no-history spatial fallback. Before per-pixel variance
+evaluation, these constant-in-time scenes produced prepared variances near
+8000 and spread false uncertainty into the final filtered output.
+
+Run `python tools/audit_filtered_variance.py` for the recovered gate observation
+fallback (with and without history), HDR/low-light result-chain propagation
+and all six variance display paths. `--baseline` reproduces the old center-only
+selection in an isolated shader without changing production files. These are
+synthetic GPU checks; they do not establish the cause of a particular game frame.
+
+Run `python tools/audit_single_stream_denoiser.py` for linked spatial bindings,
+chroma/unknown-sigma propagation, response bounds, final publication and debug
+isolation on the GPU. Run `python tools/audit_shader_pipeline.py` for all entry
+points. `tools/audit_estimator_variance.py` retains the earlier mathematical audits. The previous
 tools/calibrate_bures_pass_correlations.py reproduces the historical policy,
 not the current estimator-variance runtime. Its
 [results](../../../doc/calibration/README.md) remain archived.
@@ -127,12 +166,13 @@ not the current estimator-variance runtime. Its
 Run python tools/audit_bures_g3_denoiser.py from the shader-pack root. The
 audit compares the elementary distance with an independent 2x2 matrix-square-
 root implementation, checks the g^-4 angular moments by quadrature, verifies
-the local-metric contraction and exposure homogeneity, exercises the spatial
-pooling order, and stress-tests the cancellation-free FP32 variance form.
+the local-metric contraction and exposure homogeneity, demonstrates spatial
+mean contamination from pooling moments first, and stress-tests the
+cancellation-free FP32 variance form.
 
 ## TODO
 
-- Calibrate the `g^-3` Bures closure against independent temporal pairs. Spatial reconstruction of temporal moments still assumes local stationarity and can confuse spatial signal variation with Monte Carlo variance.
+- Calibrate the `g^-3` Bures closure against independent temporal pairs. Spatial transfer of known noise assumes local stationarity; the no-donor warmup proxy can still confuse spatial signal variation with Monte Carlo variance.
 
 ## Unified spatial execution
 
@@ -157,19 +197,16 @@ It preserves the order `(-1,-1), (0,-1), (1,-1), (-1,0), (1,0), (-1,1),
 This changes lookup representation, not tap positions, accumulation order or
 the filter's rounded coefficients.
 
-`atrous_policy.glsl` expresses the common output lifetime. Steps 1–16 accumulate
-and publish the live fields of both estimators. Step 32 still loads the proposal
-and uses it for every tap's validity and weight, but publishes only the independent-current
-result. Its proposal accumulation is retained only for filtered-variance debug
-views 25/38; no final proposal image is written in any view. This policy depends
-on the consumer and step, and applies to both signal domains.
+Every spatial step accumulates and publishes the same complete signal. The
+last step writes its ordinary lighting destination in all debug views; views
+25/38 observe the sigma that resolve actually publishes.
 
 `denoiserSpatialPreparedSignalWordsValid` is restricted to the closed chain
 from variance preparation through spatial ping-pong. Preparation sanitizes
 inputs, spatial resolve sanitizes its outputs, and invalid stores use the
 canonical sigma -1. Sigma at these boundaries is therefore finite nonnegative,
 -1 (invalid), or -2 (valid light with unknown variance). The spatial check may
-reject the FP16 -1 word directly, followed by trusted unpacking; both streams
+reject the FP16 -1 word directly, followed by trusted unpacking; the lighting signal
 and the separate geometry checks still participate in tap acceptance. It is
 not a validator for arbitrary bits or unsanitized external input. History,
 reprojection and final resolve retain their checked entry points and full
@@ -180,9 +217,9 @@ the same sanitization boundary before using the compact predicate.
 `DEBUG_VIEW`. Inactive fields are unspecified; they must not feed renderer state
 or be interpreted as outputs of the current frame.
 
-`atrous_tap.glsl` is the common neighborhood loop body for both schedules.
-It retains loop rejection directly, avoiding the driver control-flow regression
-observed when passing the guide and two accumulators through a helper function.
+`result/tap.glsl` and `gate/tap.glsl` are separate neighborhood loop bodies.
+They retain loop rejection directly, avoiding the driver control-flow regression
+observed in the former implementation when passing the guide and accumulators through a helper function.
 `variance_prepare.glsl` owns the moment closure and pass orchestration;
 `variance_tile.glsl` owns cooperative staging and spatial moment pooling.
 
@@ -196,31 +233,13 @@ reports 13,824 LDS bytes versus 9,728 for the encoded-ray intermediate version.
 The persistent geometry and signal formats are unchanged. Distance comparisons
 prepare the center PSD state once, retaining the stable rationalized metric.
 
-`tools/audit_post_pipeline.py` executes production compute shaders, with explicit
-OpenGL image bindings and synthetic inputs written through production buffer APIs.
-It compares live intermediate signals and accepted histories across temporal
-preparation, variance, all six spatial iterations and resolve. Image scratch is
-decoded back to signal words for comparison with older SSBO storage. Removed
-final proposal images and inactive diagnostic fields have no comparison contract.
-Role-zeroed spatial lanes are checked as zero rather than compared with the
-discarded baseline statistic; live signal fields retain their comparison contract.
-Selected diagnostics, history and geometry metadata retain their checks. A
-pre-edit shader tree is required by `--baseline-dir`. Equal synthetic inputs also
-require bitwise agreement between both domain adapters at every spatial step.
-Results are written beneath `temp/<label>/`.
+`tools/audit_post_pipeline.py` supplies the production OpenGL source expansion
+and synthetic producer used by the single-stream audit. Its old cross-tree
+bitwise comparisons describe the earlier dual-stream optimization work, not
+algorithmic equivalence to this change.
 
-The full-chain comparison defaults to bitwise equality. The explicit
-`--signal-half-ulp 1` option admits one FP16 step only in spatial lighting
-payloads and the final reflection lighting payloads; sigma, geometry, counts,
-distances and raw histories still require exact equality. This is a measured
-rounding allowance, not a proof of a global error bound. The separate six-step
-stress fixtures also expose a few one-ULP sigma differences, which this strict
-check rejects and the [capture 11 report](../../../doc/bench11_joint_optimization.md)
-records without relaxing the check.
-
-`tools/benchmark_spatial_chain.py` measures five or six consecutive spatial
-dispatches with real proposal/current ping-pong, Iris barrier bits and
-READ_WRITE image bindings. GPU copies restore inputs outside each query;
-AB/BA query results are collected after the batch. It reports raw and consumed
-field differences separately. Its coherent and mixed fixtures measure synthetic
-chain costs; game frame times and cross-frame bloom reuse require game captures.
+`tools/benchmark_spatial_chain.py` supports single- and dual-stream source trees.
+It times real consecutive spatial dispatches with Iris barriers and READ_WRITE
+image bindings. GPU copies restore inputs outside each query; AB/BA results are
+read after the entire batch. Distinct output algorithms are not compared for
+numerical equality. These are synthetic costs, not in-game frame timings.

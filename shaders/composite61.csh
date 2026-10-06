@@ -1,1 +1,1 @@
-#include "/post/denoiser/reflection/temporal.glsl"
+#include "/post/denoiser/diffuse/resolve.glsl"

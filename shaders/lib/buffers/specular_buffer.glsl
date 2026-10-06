@@ -488,10 +488,8 @@ MaxEntSpecularHistory readMaxEntSpecularHistory(uvec2 xy) {
     MaxEntSpecularHistory h;
     uvec4 g = reflectBuffer.data[addr(SPEC_N_HISTGEO, xy)];
     uvec4 s = reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)];
-    uvec4 m = reflectBuffer.data[addr(SPEC_N_HISTMETA, xy)];
     vec2 m2History = unpackHalf2x16(s.w);
     vec2 hitRoughness = unpackHalf2x16(g.w);
-    vec2 denoisedMetadata = unpackHalf2x16(m.w);
     float surfaceDistance = uintBitsToFloat(g.x);
     h.surfacePosition = decodeNormalU(g.y) * surfaceDistance;
     unpackMaxEntHistoryNormalMaterial(g.z, h.geometryNormal, h.materialID);
@@ -500,15 +498,13 @@ MaxEntSpecularHistory readMaxEntSpecularHistory(uvec2 xy) {
     h.signal = unpackSpecularMaxEnt(s.xyz);
     h.rootMeanY2 = sanitizeRootMeanSquareFP16(m2History.x);
     h.historyEffectiveSamples = max(m2History.y, 0.0);
-    bool denoisedValid = denoiserSigmaUsable(denoisedMetadata.x) && denoisedMetadata.y >= 1.0
-        && !any(isnan(denoisedMetadata)) && !any(isinf(denoisedMetadata));
     h.hitDistance = max(hitRoughness.x, 0.0);
     h.roughness = clamp(hitRoughness.y, 0.0, 1.0);
     bool valid = surfaceDistance >= 0.0 && !isnan(surfaceDistance) &&
         !isinf(surfaceDistance) && !any(isnan(m2History))
         && !any(isinf(m2History)) && m2History.x >= 0.0 &&
         h.historyEffectiveSamples >= 1.0 && h.historyEffectiveSamples <= 65504.0 &&
-        h.materialID != 0xffffffffu && denoisedValid
+        h.materialID != 0xffffffffu
         && denoiserTemporalMomentsFinite(rawMoment, rawChroma, m2History.x);
     if (!valid) {
         h.surfacePosition = vec3(0.0);

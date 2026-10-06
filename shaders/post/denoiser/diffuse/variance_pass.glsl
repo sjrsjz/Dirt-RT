@@ -1,7 +1,7 @@
-// Purpose: prepare diffuse Monte Carlo observation variance and the independent-current branch for A-Trous.
+// Purpose: estimate diffuse V_mc and seed the independent-current gate.
 // Dispatch: 16x16.
-// Reads: diffuse temporal proposal moments, Raw RT independent-current signal, opaque diffuse geometry.
-// Writes: colortex3 geometry/center N_eff, colorimg4 prepared proposal, shared scratch plane A.
+// Reads: diffuse temporal moments and opaque diffuse geometry.
+// Writes: colortex3 geometry, colorimg4 Raw RT with observation sigma.
 // Persistent side effects: prepared diffuse Monte Carlo-variance diagnostic only.
 // Invalid representation: negative standardDeviation in signal metadata and negative geometry distance.
 
@@ -14,7 +14,6 @@ layout(rgba32ui) uniform writeonly uimage2D colorimg4;
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/lighting/maxent.glsl"
-#include "/lib/lighting/denoiser/scratch_io.glsl"
 #include "/lib/lighting/denoiser/variance_prepare.glsl"
 
 uvec4 denoiserVarianceLoadPrimaryGeometryWords(ivec2 pixel) { return readDiffuseGeometryWords(uvec2(pixel)); }
@@ -31,6 +30,19 @@ DenoiserVarianceGeometry denoiserVarianceLoadGeometry(ivec2 pixel) {
     return geometry;
 }
 
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+DenoiserVarianceSource denoiserVarianceLoadCurrentSource(ivec2 pixel) {
+    uvec4 words = readDiffuseLightRTRaw(uvec2(pixel));
+    DenoiserVarianceSource source;
+    source.maxEntY = vec4(unpackHalf2x16(words.x), unpackHalf2x16(words.y));
+    source.CoCg = unpackHalf2x16(words.z);
+    source.rootMeanY2 = unpackHalf2x16(words.w).y;
+    source.historyEffectiveSamples = 1.0;
+    source.hitDistance = 0.0;
+    return source;
+}
+#endif
+
 DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel) {
     uvec4 words = readDiffuseSwapRaw(uvec2(pixel));
     DenoiserVarianceSource source;
@@ -40,32 +52,39 @@ DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel) {
     source.historyEffectiveSamples = effectiveSamplesRootMeanY2.x;
     source.rootMeanY2 = effectiveSamplesRootMeanY2.y;
     source.hitDistance = 0.0;
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+    DenoiserVarianceSource current = denoiserVarianceLoadCurrentSource(pixel);
+    bool historyValid = statisticsValidEffectiveSampleCount(
+            source.historyEffectiveSamples)
+        && denoiserVarianceMomentsValid(source.maxEntY, source.rootMeanY2);
+    if (!historyValid) return current;
+    // Add the independent current observation to the reprojected temporal
+    // estimator. With beta=1/(1+N_eff), the Kish update below is exactly
+    // N_eff' = N_eff + 1, so the moments and their finite-sample correction
+    // describe the same estimator.
+    float proposalAlpha = statisticsIncrementalCurrentWeight(
+        source.historyEffectiveSamples);
+    source.maxEntY = mix(source.maxEntY, current.maxEntY, proposalAlpha);
+    source.CoCg = mix(source.CoCg, current.CoCg, proposalAlpha);
+    source.rootMeanY2 = sqrt(mix(
+        source.rootMeanY2 * source.rootMeanY2,
+        current.rootMeanY2 * current.rootMeanY2, proposalAlpha));
+    source.historyEffectiveSamples = statisticsKishUpdateEffectiveSampleCount(
+        source.historyEffectiveSamples, proposalAlpha);
+#endif
     return source;
 }
 
-DenoiserVarianceSource denoiserVarianceLoadIndependentCurrentSource(ivec2 pixel) {
-    DenoiserVarianceSource source;
-    MaxEntEncoding current;
-    readDiffuseLightRT(uvec2(pixel), current, source.rootMeanY2);
-    source.maxEntY = current.maxEntY;
-    source.CoCg = current.CoCg;
-    source.historyEffectiveSamples = 1.0;
-    source.hitDistance = 0.0;
-    return source;
-}
-
-void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal, DenoiserMaxEntSignal independentCurrent,
+void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal,
         uvec4 primaryGeometryWords, DenoiserVarianceGeometry geometry, float effectiveSamples) {
     imageStore(colorimg3, pixel, denoiserVariancePackSpatialGeometry(primaryGeometryWords, geometry, effectiveSamples));
     imageStore(colorimg4, pixel, denoiserPackMaxEntSignal(signal));
-    denoiserScratchStoreA(pixel, denoiserPackMaxEntSignal(independentCurrent));
 }
 
 void denoiserVarianceStoreInvalid(ivec2 pixel) {
     uvec4 invalidSignal = denoiserInvalidMaxEntSignalWords();
     imageStore(colorimg3, pixel, uvec4(floatBitsToUint(-1.0), 0u, 0u, 0u));
     imageStore(colorimg4, pixel, invalidSignal);
-    denoiserScratchStoreA(pixel, invalidSignal);
     denoiserVarianceDebugWrite(pixel, -1.0);
 }
 

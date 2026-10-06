@@ -9,6 +9,15 @@ bool statisticsValidEffectiveSampleCount(float effectiveSamples) {
         && !isinf(effectiveSamples);
 }
 
+// Weight of one new independent observation in a sequential weighted mean.
+// Paired with statisticsKishUpdateEffectiveSampleCount(), this advances a
+// valid history from N_eff to N_eff + 1 exactly.
+float statisticsIncrementalCurrentWeight(float historyEffectiveSamples) {
+    if (!statisticsValidEffectiveSampleCount(historyEffectiveSamples))
+        return 1.0;
+    return 1.0 / (1.0 + historyEffectiveSamples);
+}
+
 // Kish ESS of a normalized weighted mixture of estimators:
 // N_eff = (sum_i w_i)^2 / sum_i(w_i^2 / N_i).
 float statisticsKishEffectiveSampleCount(float weightSum,

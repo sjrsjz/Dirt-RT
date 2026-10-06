@@ -230,7 +230,8 @@ def atrous(ctx, trees, width, height):
         buffers, runners, scratch_images = [], [], []
         for shader, output, tree in zip(shaders, outputs, trees):
             source = (tree / entry).read_text()
-            alternate = 'MAXENT_ATROUS_WRITE_ALTERNATE' in source
+            alternate = ('MAXENT_GATE_WRITE_ALTERNATE' in source
+                         or 'MAXENT_RESULT_WRITE_ALTERNATE' in source)
             signal_name = 'colortex5' if reflection == alternate else 'colortex4'
             output_name = 'colorimg4' if signal_name == 'colortex5' else 'colorimg5'
             shader['colortex3'].value = 0
@@ -426,12 +427,15 @@ void main() {
 }
 ''', encoding='utf-8')
     stride = ((width+7)//8)*((height+7)//8)*64
-    stages = [1, 50, *range(51, 57), 58, 59, 61, 63, 65, *range(66, 72), 72]
-    assert timing_stage in (None, 50, 58, 65, 72)
+    stages = list(range(50, 77))
+    assert timing_stage in (None, 50, 54, 61, 65, 69, 76)
     captures = []
-    trimmed = ['struct DenoiserSpatialCurrentAccumulator' in
-               (tree/'lib/lighting/denoiser/atrous_filter.glsl').read_text(encoding='utf-8')
-               for tree in trees]
+    trimmed = []
+    for tree in trees:
+        legacy_filter = tree/'lib/lighting/denoiser/atrous_filter.glsl'
+        trimmed.append(legacy_filter.is_file() and
+            'struct DenoiserSpatialCurrentAccumulator' in
+            legacy_filter.read_text(encoding='utf-8'))
     trimmed_preparation = ['independentCurrentSignal.virtualDistance = 0.0;' in
                            (tree/'lib/lighting/denoiser/variance_prepare.glsl').read_text(encoding='utf-8')
                            for tree in trees]
@@ -480,8 +484,8 @@ void main() {
                 # Resolve overwrites the raw/filtered histories it consumes.
                 # Save those inputs on the GPU and restore outside each query.
                 snapshots = {}
-                if stage in (58,72):
-                    binding = 2 if stage==58 else 3
+                if stage in (54,61,69,76):
+                    binding = 2 if stage in (54,61) else 3
                     snapshots[binding] = ctx.buffer(reserve=buffers[binding].size)
                     ctx.copy_buffer(snapshots[binding], buffers[binding])
                     ctx.memory_barrier()
@@ -584,7 +588,7 @@ void main() {
         checks[key]='bitwise_equal'
     if timing_stage is not None:
         result = {'entry': f'composite{timing_stage}.csh',
-                  **timed_pair(ctx, runners, repetitions=1 if timing_stage in (58,72) else 8,
+                  **timed_pair(ctx, runners, repetitions=1 if timing_stage in (54,61,69,76) else 8,
                                preparations=preparations),
                   'validation': 'separate denoiser_chain run; no readbacks before timing'}
         for resource in retained: resource.release()

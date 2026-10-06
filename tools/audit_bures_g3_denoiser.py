@@ -162,6 +162,9 @@ def audit_boundaries_and_scaling(rng: np.random.Generator) -> float:
 
 
 def audit_spatial_pooling_order() -> float:
+    # Each time-invariant directional atom has zero temporal noise. Pooling
+    # their means first creates an angular population with nonzero spread;
+    # that is spatial mean variation, not per-pixel Monte Carlo variance.
     positive = np.array([1.0, 0.0, 0.0, 1.0])
     negative = np.array([-1.0, 0.0, 0.0, 1.0])
     individual = 0.5 * (
@@ -225,7 +228,7 @@ def main() -> None:
     print("g^-4 quadrature moment max error:", f"{moment_error:.3e}")
     print("local-metric contraction max relative error:", f"{contraction_error:.3e}")
     print("exposure homogeneity max relative error:", f"{scaling_error:.3e}")
-    print("opposite-direction pooled spatial variance:", f"{pooled_variance:.6f}")
+    print("false temporal variance from opposite-direction mean pooling:", f"{pooled_variance:.6f}")
     print("FP32 stable-form max relative error:", f"{float32_error:.3e}")
     print("audit: PASS")
 

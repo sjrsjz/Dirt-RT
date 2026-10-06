@@ -1,6 +1,6 @@
 #version 430 core
-
 #define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY
-#define MAXENT_ATROUS_WRITE_ALTERNATE
-#define MAXENT_ATROUS_STEP 16
-#include "/post/denoiser/reflection/atrous_pass.glsl"
+#define MAXENT_RESULT_SMALL_KERNEL
+#define MAXENT_RESULT_WRITE_ALTERNATE
+#define MAXENT_RESULT_STEP 1
+#include "/post/denoiser/reflection/result_pass.glsl"

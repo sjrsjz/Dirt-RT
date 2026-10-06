@@ -3,6 +3,7 @@
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/post_processing/bloom.glsl"
 #include "/lib/post_processing/tonemap.glsl"
+#include "/lib/debug/view_ids.glsl"
 in vec2 texCoord;
 uniform sampler2D colortex0;
 uniform sampler2D bloomAtlas_Sampler;
@@ -89,6 +90,13 @@ void main() {
     ivec2 pix = ivec2(gl_FragCoord.xy);
     ivec2 screenSize = textureSize(colortex0, 0);
     vec3 scene = bloomSafeFloat(texelFetch(colortex0, pix, 0).rgb);
+#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC
+    // In particular, sigma=-2 is neutral gray. Exposing it as HDR turned it
+    // into white speckles and made unknown uncertainty look like overflow.
+    bloomOut = vec4(0.0);
+    fragColor = vec4(linear_to_srgb(scene), 1.0);
+    return;
+#endif
     vec3 bloom = reconstructBloom(pix, screenSize);
     bloomOut = vec4(bloom, 1.0);
     vec3 hdr = mix(scene, bloom, BLOOM_MIX) * avgExposure;

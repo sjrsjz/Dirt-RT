@@ -147,9 +147,15 @@ class SpatialChain:
         seed_proposal = self.keep(ctx.texture((width, height), 4, proposal.tobytes(), dtype='u4'))
         self.seed_proposal_fbo = self.keep(ctx.framebuffer([seed_proposal]))
         self.proposal_fbo = self.keep(ctx.framebuffer([self.proposal[0]]))
-        first = 51 if domain == 'diffuse' else 66
+        gate_entry = tree / ('composite51.csh' if domain == 'diffuse'
+                             else 'composite66.csh')
+        has_gate_branch = gate_entry.is_file() \
+            and 'MAXENT_GATE_STAGE' in gate_entry.read_text(encoding='utf-8')
+        first = (55 if domain == 'diffuse' else 70) if has_gate_branch \
+            else (51 if domain == 'diffuse' else 66)
         self.entries = [f'composite{i}.csh' for i in range(first, first+steps)]
         sources = [audit.gl_source(tree, entry) for entry in self.entries]
+        self.single_stream = 'denoiserSpatialLoadIndependentCurrentWords' not in sources[0]
         self.trimmed = 'struct DenoiserSpatialCurrentAccumulator' in sources[0]
         self.source_hashes = {entry: hashlib.sha256(source.encode('utf-8')).hexdigest()
                               for entry, source in zip(self.entries, sources)}
@@ -168,7 +174,7 @@ class SpatialChain:
             seed_scratch = self.keep(ctx.texture((width, height), 4, encoded, dtype='f4'))
             self.seed_scratch_fbo = self.keep(ctx.framebuffer([seed_scratch]))
             self.scratch_fbo = self.keep(ctx.framebuffer([self.scratch[0]]))
-        else:
+        elif not self.single_stream:
             self.buffer = self.keep(ctx.buffer(reserve=10*self.stride*16))
             initial_plane = np.zeros((self.stride, 4), dtype='u4')
             initial_plane[self.indices] = independent.reshape(-1, 4)
@@ -204,7 +210,7 @@ class SpatialChain:
         self.ctx.copy_framebuffer(self.proposal_fbo, self.seed_proposal_fbo)
         if self.scratch:
             self.ctx.copy_framebuffer(self.scratch_fbo, self.seed_scratch_fbo)
-        else:
+        elif self.buffer:
             self.ctx.copy_buffer(self.buffer, self.seed_buffer, size=self.stride*16,
                                  write_offset=8*self.stride*16)
         self.ctx.memory_barrier(IRIS_BARRIER)
@@ -233,6 +239,9 @@ class SpatialChain:
 
     def read_outputs(self):
         final_index = self.steps % 2
+        if self.single_stream:
+            return {'signal': np.frombuffer(self.proposal[final_index].read(),
+                dtype='u4').reshape(-1, 4).copy()}
         if self.scratch:
             independent = np.frombuffer(self.scratch[final_index].read(), dtype='u4')
             independent = independent - np.uint32(0x00800000)
@@ -303,7 +312,8 @@ def benchmark(ctx, trees, domain, steps, width, height, inputs, trials):
                 'paired_speedup_median': float(np.median(paired_ms[:, 0]/paired_ms[:, 1])),
                 'p10_p90_ms': np.percentile(paired_ms, [10, 90], axis=0).T.tolist(),
                 'paired_ms': paired_ms.tolist(), 'trials': trials,
-                'scratch_storage': ['images' if c.image_scratch else 'ssbo_10_planes' for c in chains],
+                'scratch_storage': ['none' if c.single_stream else
+                    ('images' if c.image_scratch else 'ssbo_10_planes') for c in chains],
                 'source_sha256': [c.source_hashes for c in chains],
                 'groups': [c.groups for c in chains], 'comparison': comparison,
                 'consumed_comparison': consumed,

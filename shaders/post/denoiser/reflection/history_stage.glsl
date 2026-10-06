@@ -26,8 +26,10 @@ void main() {
     MaxEntTemporalSignal temporal = maxentUnpackTemporal(
         texelFetch(colortex5, ivec2(pixel), 0));
     SpecularMaxEnt denoisedSignal;
-    float denoisedMonteCarloStandardDeviation, denoisedEffectiveSamples, reprojectionAlphaFloor;
-    float currentTrackingHitDistance;
+    float denoisedMonteCarloStandardDeviation = DENOISER_UNKNOWN_UNCERTAINTY;
+    float denoisedEffectiveSamples = 0.0;
+    float reprojectionAlphaFloor = 1.0;
+    float currentTrackingHitDistance = 0.0;
     if (!statisticsValidEffectiveSampleCount(temporal.historyEffectiveSamples)
             || !readMaxEntSpecularDenoisedReprojection(pixel,
                 denoisedSignal, denoisedMonteCarloStandardDeviation, denoisedEffectiveSamples, reprojectionAlphaFloor,

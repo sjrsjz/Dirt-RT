@@ -10,11 +10,13 @@
 // Dedicated per-pixel diagnostic records. Debug producers never borrow a
 // production buffer, so changing DEBUG_VIEW cannot change renderer data flow.
 // COMMON: x=encoded reflection sample direction, y/z=diffuse/specular
-// noise-only current weight V_H/(V_H+V_C), w=FP16x2 diffuse/specular selected
+// noise-only baseline update rate (before rejection), w=FP16x2 diffuse/specular selected
 // MC standard deviation. Prepared and final-filtered views reuse w because only
 // one compile-time DEBUG_VIEW can produce it in a frame.
 // SPECULAR_TEMPORAL: xyz=resolved temporal MaxEnt, w=FP16x2 temporal tracking
 // hit distance/resolved history contribution (1-currentAlpha).
+// A selected gate view reuses SPECULAR_TEMPORAL as two FP16x2 gate MaxEntY
+// words plus FP32 gate estimator sigma and FP32 resolved current weight alpha.
 // DEBUG_VIEW is a compile-time option. Produce only records consumed by that
 // view; inactive fields are unspecified and must never feed renderer state.
 const uint DEBUG_N_COMMON = 0u;
@@ -111,6 +113,53 @@ void debugReadSpecularTemporalState(uvec2 xy, out uvec3 signalWords, out float t
     vec2 metadata = unpackHalf2x16(words.w);
     trackingHitDistance = metadata.x;
     resolvedHistoryContribution = metadata.y;
+}
+
+uvec4 debugPackGateState(vec4 maxEntY, float estimatorStandardDeviation,
+        float currentWeight) {
+    return uvec4(
+        packHalf2x16(clamp(maxEntY.xy, vec2(-65504.0), vec2(65504.0))),
+        packHalf2x16(clamp(maxEntY.zw, vec2(-65504.0), vec2(65504.0))),
+        floatBitsToUint(estimatorStandardDeviation),
+        floatBitsToUint(currentWeight));
+}
+
+void debugWriteDiffuseGateState(uvec2 xy, vec4 maxEntY,
+        float estimatorStandardDeviation, float currentWeight) {
+#if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_ESTIMATOR_VARIANCE || DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_CURRENT_WEIGHT
+    debugStore(DEBUG_N_SPECULAR_TEMPORAL, xy,
+        debugPackGateState(maxEntY, estimatorStandardDeviation, currentWeight));
+#endif
+}
+
+void debugWriteSpecularGateState(uvec2 xy, vec4 maxEntY,
+        float estimatorStandardDeviation, float currentWeight) {
+#if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_ESTIMATOR_VARIANCE || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_CURRENT_WEIGHT
+    debugStore(DEBUG_N_SPECULAR_TEMPORAL, xy,
+        debugPackGateState(maxEntY, estimatorStandardDeviation, currentWeight));
+#endif
+}
+
+void debugWriteDiffuseGateStateInvalid(uvec2 xy) {
+#if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_ESTIMATOR_VARIANCE || DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_CURRENT_WEIGHT
+    debugStore(DEBUG_N_SPECULAR_TEMPORAL, xy,
+        debugPackGateState(vec4(0.0), -1.0, -1.0));
+#endif
+}
+
+void debugWriteSpecularGateStateInvalid(uvec2 xy) {
+#if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_ESTIMATOR_VARIANCE || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_CURRENT_WEIGHT
+    debugStore(DEBUG_N_SPECULAR_TEMPORAL, xy,
+        debugPackGateState(vec4(0.0), -1.0, -1.0));
+#endif
+}
+
+void debugReadGateState(uvec2 xy, out vec4 maxEntY,
+        out float estimatorStandardDeviation, out float currentWeight) {
+    uvec4 words = debugLoad(DEBUG_N_SPECULAR_TEMPORAL, xy);
+    maxEntY = vec4(unpackHalf2x16(words.x), unpackHalf2x16(words.y));
+    estimatorStandardDeviation = uintBitsToFloat(words.z);
+    currentWeight = uintBitsToFloat(words.w);
 }
 
 #endif

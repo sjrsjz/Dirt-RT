@@ -2,6 +2,7 @@
 #define MAXENT_DENOISER_VARIANCE_PREPARE_GLSL
 
 #include "/lib/lighting/denoiser/signal.glsl"
+#include "/lib/lighting/denoiser/variance_model.glsl"
 #include "/lib/lighting/denoiser/virtual_projection.glsl"
 #include "/lib/math/statistics.glsl"
 
@@ -13,17 +14,23 @@
 //   rootMeanY2   = temporal root second moment sqrt(E[Y^2])
 //   historyEffectiveSamples = Kish effective temporal sample count N_eff
 //
-// Outputs are returned through the including domain adapter. standardDeviation
-// stores sqrt(local Bures estimator variance): observation variance divided by
-// the center temporal N_eff for the proposal, and N=1 for independent current.
+// Outputs are returned through the including domain adapter. In ordinary mode,
+// standardDeviation stores sqrt(local Bures estimator variance): observation
+// variance divided by the center temporal N_eff. Gate preparation estimates
+// V_mc from the temporal raw-moment estimator after adding the current sample,
+// then emits independent Raw RT with its observation sigma (N_eff=1); resolve
+// divides that preserved observation scale by the accepted temporal N_eff.
 // The stored
 // E[Y^2] supplies the radial term; the alpha=1 g^-3 joint closure supplies the
 // otherwise unidentified R^2-weighted angular moments. The resulting scalar is
 // matched to maxentLightSampleDistanceSq and remains finite at kappa=0 and 1.
 //
-// The short-history fallback first reconstructs the linear temporal fields
+// Known per-pixel temporal observation variances are reconstructed in space;
+// different pixels' mean lighting is never counted as temporal noise. If the
+// entire accepted neighborhood lacks a known variance, the short-history
+// fallback first reconstructs the linear temporal fields
 // E[Y u], E[Y], and E[Y^2] in space and only then evaluates the closure. This
-// order includes between-pixel directional spread in the spatial variance.
+// order uses between-pixel directional spread as a warmup proxy only.
 // Kish N_eff is reconstructed separately from the same weights and applies the
 // finite-sample correction. The signal's upper metadata half stores constructed
 // radial virtual distance, not reflection hit distance.
@@ -65,8 +72,10 @@ uvec4 denoiserVariancePackSpatialGeometry(uvec4 primaryWords, DenoiserVarianceGe
 uvec4 denoiserVarianceLoadPrimaryGeometryWords(ivec2 pixel);
 DenoiserVarianceGeometry denoiserVarianceLoadGeometry(ivec2 pixel);
 DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel);
-DenoiserVarianceSource denoiserVarianceLoadIndependentCurrentSource(ivec2 pixel);
-void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal, DenoiserMaxEntSignal independentCurrent,
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+DenoiserVarianceSource denoiserVarianceLoadCurrentSource(ivec2 pixel);
+#endif
+void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal,
         uvec4 primaryGeometryWords, DenoiserVarianceGeometry geometry, float effectiveSamples);
 void denoiserVarianceStoreInvalid(ivec2 pixel);
 void denoiserVarianceDebugWrite(ivec2 pixel, float standardDeviation);
@@ -77,56 +86,6 @@ float denoiserVarianceSanitizeNonnegative(float value) {
 
 vec4 denoiserVarianceFiniteMean(vec4 meanState) {
     return any(isnan(meanState)) || any(isinf(meanState)) ? vec4(0.0) : meanState;
-}
-
-bool denoiserVarianceMomentsValid(vec4 m, float rms) {
-    if (any(isnan(m)) || any(isinf(m)) || !(m.w >= 0.0)
-            || !(rms >= 0.0) || isnan(rms) || isinf(rms)
-            || rms > DENOISER_SPATIAL_FP16_MAX
-            || any(greaterThan(abs(m), vec4(DENOISER_SPATIAL_FP16_MAX)))) return false;
-    if (m.w == 0.0) return rms == 0.0 && all(equal(m.xyz, vec3(0.0)));
-    // Permit FP16 rounding at the cone/Jensen boundary, not arbitrary loss of
-    // the paired first or second moment. Zero mean + residual RMS stays unknown.
-    float tolerance = max(0.002 * m.w, 1.1920928955078125e-7);
-    return rms + tolerance >= m.w && length(m.xyz) <= m.w + tolerance;
-}
-
-float denoiserVarianceBiasedBuresG3Moment(vec4 meanState, float rootMeanY2) {
-    if (!denoiserVarianceMomentsValid(meanState, rootMeanY2))
-        return DENOISER_UNKNOWN_UNCERTAINTY;
-    float meanY = max(meanState.w, 0.0);
-    if (meanY == 0.0) return 0.0;
-
-    rootMeanY2 = max(rootMeanY2, meanY);
-    float meanY2 = rootMeanY2 * rootMeanY2;
-    float kappaSquared = clamp(dot(meanState.xyz, meanState.xyz)
-        / (meanY * meanY), 0.0, 1.0);
-
-    // The R-weighted angular marginal is g^-3; its R^2-weighted moments use
-    // g^-4. Contracting their elementary first and second angular moments with
-    // the local Bures metric cancels the apparent 1/(1-kappa^2) singularity.
-    // This is the cancellation-free form of
-    // [2 E[Y^2](3-k^2)/(3+k^2)-E[Y]^2] / [4 E[Y]].
-    float radialVariance = (rootMeanY2 - meanY)
-        * (rootMeanY2 + meanY);
-    float angularScale = 3.0 * (1.0 - kappaSquared)
-        / (3.0 + kappaSquared);
-    return (radialVariance + angularScale * meanY2)
-        / (4.0 * meanY);
-}
-
-float denoiserMonteCarloVarianceFromTemporalMoments(vec4 meanState, float rootMeanY2, float historyEffectiveSamples) {
-    // Finite-history plug-in correction for the g^-3 angular closure.
-    // Consumers divide the returned per-observation variance by estimator
-    // N_eff exactly once.
-    float biased = denoiserVarianceBiasedBuresG3Moment(meanState, rootMeanY2);
-    if (!denoiserVarianceKnown(biased)
-            || !statisticsValidEffectiveSampleCount(historyEffectiveSamples))
-        return DENOISER_UNKNOWN_UNCERTAINTY;
-    if (historyEffectiveSamples <= 1.0)
-        return meanState.w == 0.0 && rootMeanY2 == 0.0 ? 0.0 : DENOISER_UNKNOWN_UNCERTAINTY;
-    float variance = statisticsObservationVarianceFromBiasedCentralMoment(biased, historyEffectiveSamples);
-    return denoiserVarianceKnown(variance) ? variance : DENOISER_UNKNOWN_UNCERTAINTY;
 }
 
 DenoiserVarianceSource denoiserVarianceSanitizeSource(DenoiserVarianceSource source) {
@@ -168,12 +127,7 @@ void denoiserVariancePrepare() {
             * dot(centerGeometry.geometryNormal, centerGeometry.primaryRay);
     DenoiserVarianceSource centerSource = centerValid
         ? denoiserVarianceLoadSource(clampedCenter) : denoiserVarianceEmptySource();
-    DenoiserVarianceSource centerIndependentCurrent = centerValid
-        ? denoiserVarianceLoadIndependentCurrentSource(clampedCenter)
-        : denoiserVarianceEmptySource();
     centerSource = denoiserVarianceSanitizeSource(centerSource);
-    centerIndependentCurrent = denoiserVarianceSanitizeSource(
-        centerIndependentCurrent);
     denoiserVarianceWriteTile(centerIndex, centerGeometry, centerSource, centerValid);
 
     // Interior invocations publish their temporal moment states; cooperative
@@ -188,8 +142,7 @@ void denoiserVariancePrepare() {
     }
     barrier();
 
-    float standardDeviation = DENOISER_UNKNOWN_UNCERTAINTY;
-    float independentCurrentStandardDeviation = DENOISER_UNKNOWN_UNCERTAINTY;
+    float preparedMonteCarloVariance = DENOISER_UNKNOWN_UNCERTAINTY;
     if (centerValid) {
         float spatialVariance = denoiserVariancePreparedSpatialMonteCarloVariance(
             centerX, centerY, centerGeometry, centerPlaneOffset, surfaceRejectionScale);
@@ -198,17 +151,18 @@ void denoiserVariancePrepare() {
         float temporalTrust = smoothstep(spatialOnlySamples, varianceTransitionEnd, centerSource.historyEffectiveSamples);
         bool spatialKnown = denoiserVarianceKnown(spatialVariance);
         bool temporalKnown = denoiserVarianceKnown(temporalVariance);
-        float preparedVariance = spatialKnown && temporalKnown
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+        // Pool known per-pixel V_mc after each donor's temporal finite-sample
+        // correction. Only neighborhoods without known donors use the pooled
+        // raw-moment warmup proxy. Fall back to the center's temporal estimate
+        // when both spatial estimates are unknown.
+        preparedMonteCarloVariance = spatialKnown
+            ? spatialVariance : temporalVariance;
+#else
+        preparedMonteCarloVariance = spatialKnown && temporalKnown
             ? mix(spatialVariance, temporalVariance, temporalTrust)
             : (spatialKnown ? spatialVariance : temporalVariance);
-        // Convert the chosen observation variance exactly once. The pooled
-        // Kish count estimates the observation distribution; the proposal mean
-        // still has the center's temporal count.
-        standardDeviation = denoiserVarianceKnown(preparedVariance)
-            ? denoiserVarianceToSigma(preparedVariance / max(centerSource.historyEffectiveSamples, 1.0))
-            : DENOISER_UNKNOWN_UNCERTAINTY;
-        independentCurrentStandardDeviation = denoiserVarianceToSigma(
-            spatialKnown ? spatialVariance : temporalVariance);
+#endif
     }
 
     if (!centerInBounds) return;
@@ -218,23 +172,42 @@ void denoiserVariancePrepare() {
     }
 
     DenoiserMaxEntSignal outputSignal;
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+    // The gate filters an independent current-frame RT estimator. V_mc comes
+    // from temporal raw moments; its light rejection uses observation variance
+    // (the N_eff=1 case), while sigma is propagated separately as the
+    // uncertainty of the spatial estimator.
+    // CoCg.x carries sqrt(V_mc); the gate filters V_mc with its own accepted
+    // weights without converting it to estimator variance.
+    DenoiserVarianceSource currentSource = denoiserVarianceSanitizeSource(
+        denoiserVarianceLoadCurrentSource(clampedCenter));
+    float observationSigma = denoiserVarianceToSigma(preparedMonteCarloVariance);
+    outputSignal.maxEntY = currentSource.maxEntY;
+    // x is filtered by the gate for its N=1 rejection scale; y preserves the
+    // unfiltered center observation sigma for temporal variance propagation.
+    outputSignal.CoCg = vec2(observationSigma, observationSigma);
+    outputSignal.standardDeviation = observationSigma;
+    outputSignal.virtualDistance = centerGeometry.surfaceDistance
+        + centerGeometry.virtualScale * currentSource.hitDistance;
+    float outputEffectiveSamples = 1.0;
+#else
+    // Convert the chosen observation variance exactly once using the center's
+    // temporal count, independently of the spatial reconstruction weights.
+    float standardDeviation = denoiserVarianceKnown(preparedMonteCarloVariance)
+        ? denoiserVarianceToSigma(preparedMonteCarloVariance
+            / max(centerSource.historyEffectiveSamples, 1.0))
+        : DENOISER_UNKNOWN_UNCERTAINTY;
     outputSignal.maxEntY = centerSource.maxEntY;
-    // Proposal chroma has no spatial consumer; current owns the final color.
-    outputSignal.CoCg = vec2(0.0);
+    outputSignal.CoCg = centerSource.CoCg;
     outputSignal.standardDeviation = standardDeviation;
-    outputSignal.virtualDistance = centerGeometry.surfaceDistance + centerGeometry.virtualScale * centerSource.hitDistance;
+    outputSignal.virtualDistance = centerGeometry.surfaceDistance
+        + centerGeometry.virtualScale * centerSource.hitDistance;
+    float outputEffectiveSamples = centerSource.historyEffectiveSamples;
+#endif
 
-    DenoiserMaxEntSignal independentCurrentSignal;
-    independentCurrentSignal.maxEntY = centerIndependentCurrent.maxEntY;
-    independentCurrentSignal.CoCg = centerIndependentCurrent.CoCg;
-    independentCurrentSignal.standardDeviation = independentCurrentStandardDeviation;
-    // Only proposal distance guides spatial rejection. Resolve reconstructs
-    // public distance separately, so current never transports this statistic.
-    independentCurrentSignal.virtualDistance = 0.0;
-
-    denoiserVarianceDebugWrite(centerPixel, standardDeviation);
-    denoiserVarianceStorePrepared(centerPixel, outputSignal, independentCurrentSignal, centerGeometryWords,
-        centerGeometry, centerSource.historyEffectiveSamples);
+    denoiserVarianceDebugWrite(centerPixel, outputSignal.standardDeviation);
+    denoiserVarianceStorePrepared(centerPixel, outputSignal, centerGeometryWords,
+        centerGeometry, outputEffectiveSamples);
 }
 
 #endif // MAXENT_DENOISER_VARIANCE_PREPARE_GLSL

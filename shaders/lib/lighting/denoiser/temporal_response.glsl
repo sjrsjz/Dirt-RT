@@ -12,48 +12,56 @@
 // lighting reconstruction remains independent of this filtering policy.
 // These functions define the shared diffuse/specular temporal response.
 
-float maxentTemporalEstimatorVariance(float monteCarloStandardDeviation) {
-    if (!denoiserSigmaKnown(monteCarloStandardDeviation)) return DENOISER_UNKNOWN_UNCERTAINTY;
-    return monteCarloStandardDeviation * monteCarloStandardDeviation;
-}
-
-float maxentTemporalMixEstimatorStandardDeviation(float historyStandardDeviation,
-        float currentStandardDeviation, float currentWeight) {
-    return denoiserMixEstimatorSigma(historyStandardDeviation, currentStandardDeviation, currentWeight, 0.0);
-}
-
-// H is the reprojected previous filtered output; C is the final A-Trous center estimate of the independently
-// filtered current Raw RT output. Resolve accumulates this same C into filtered history with the returned alpha.
-// Both sigmas describe estimator uncertainty. No further sample-count division.
-// H/C covariance is approximated as zero; adaptive weights remain an approximation.
-// Raw temporal N_eff controls only the baseline update rate.
-float maxentTemporalResponseAlpha(float alphaFloor, vec4 currentMoment, float currentMonteCarloStandardDeviation,
-        vec4 historyMoment, float historyMonteCarloStandardDeviation,
-        float temporalHistoryEffectiveSamples, out float noiseOnlyCurrentWeight) {
-    noiseOnlyCurrentWeight = -1.0;
+float maxentTemporalAccumulationAlpha(float alphaFloor, float historyEffectiveSamples) {
     alphaFloor = isnan(alphaFloor) || isinf(alphaFloor)
         ? 1.0 : clamp(alphaFloor, 0.0, 1.0);
-    // Missing uncertainty disables only the statistical response. Preserve the
-    // ordinary temporal update and geometry-driven disocclusion floor.
-    if (!denoiserSigmaKnown(currentMonteCarloStandardDeviation)
-            || !denoiserSigmaKnown(historyMonteCarloStandardDeviation))
-        return max(alphaFloor, statisticsValidEffectiveSampleCount(temporalHistoryEffectiveSamples)
-            ? 1.0 / (1.0 + temporalHistoryEffectiveSamples) : 1.0);
+    if (!statisticsValidEffectiveSampleCount(historyEffectiveSamples)) return 1.0;
+    // Kish accumulation supplies the noise-only update rate. Geometry
+    // reprojection may only raise it.
+    return max(alphaFloor,
+        statisticsIncrementalCurrentWeight(historyEffectiveSamples));
+}
+
+// Compare the independently filtered current-frame estimator C_G with the
+// reprojected final filtered history H. Both sigmas already describe their
+// estimator variances in the same local light metric. Under the explicit
+// current/history independence assumption,
+//
+//     V_delta = V_G + V_H.
+//
+// The same continuous variance-normalized response as the previous gate is
+// retained. No hypothesis-test threshold, observed-difference variance,
+// intrinsic variance, or endpoint covariance term is introduced here.
+
+float maxentTemporalResponseAlpha(float alphaFloor,
+        vec4 currentMoment, float currentEstimatorStandardDeviation,
+        vec4 historyMoment, float historyEstimatorStandardDeviation,
+        float temporalHistoryEffectiveSamples,
+        out float noiseOnlyCurrentWeight) {
+    float beta = maxentTemporalAccumulationAlpha(alphaFloor, temporalHistoryEffectiveSamples);
+    noiseOnlyCurrentWeight = beta;
+    // Make the disabled response an exact identity. This bypasses every gate
+    // statistic, including unknown sigma and light-distance evaluation.
+    if (!(MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE > 0.0)) return beta;
+    if (!denoiserSigmaKnown(currentEstimatorStandardDeviation)
+            || !denoiserSigmaKnown(historyEstimatorStandardDeviation))
+        return beta;
     if (any(isnan(currentMoment))
             || any(isinf(currentMoment))
             || any(isnan(historyMoment)) || any(isinf(historyMoment))
             || !statisticsValidEffectiveSampleCount(temporalHistoryEffectiveSamples))
-        return alphaFloor;
+        return beta;
 
-    // Both sigmas passed the known-uncertainty guard above.
-    float historyVariance = historyMonteCarloStandardDeviation * historyMonteCarloStandardDeviation;
-    float currentVariance = currentMonteCarloStandardDeviation * currentMonteCarloStandardDeviation;
+    float currentVariance = currentEstimatorStandardDeviation * currentEstimatorStandardDeviation;
+    float historyVariance = historyEstimatorStandardDeviation * historyEstimatorStandardDeviation;
+    float differenceVariance = currentVariance + historyVariance;
     float distanceSq = maxentLightSampleDistanceSq(currentMoment, historyMoment);
-    float combinedVariance = historyVariance + currentVariance + MAXENT_TEMPORAL_DENOISER_INTRINSIC_VARIANCE;
-    noiseOnlyCurrentWeight = statisticsMinimumVarianceIndependentCurrentWeight(historyVariance,
-        currentVariance + MAXENT_TEMPORAL_DENOISER_INTRINSIC_VARIANCE);
-    float responseAlpha = mix(1.0, 1.0 / (1.0 + temporalHistoryEffectiveSamples), combinedVariance / (combinedVariance + MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE * distanceSq));
-    return max(alphaFloor, responseAlpha);
+    float scaledDistance = MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE * distanceSq;
+    float responseDenominator = differenceVariance + scaledDistance;
+    float responseAlpha = responseDenominator > 0.0
+        ? mix(1.0, beta, differenceVariance / responseDenominator)
+        : beta;
+    return clamp(responseAlpha, beta, 1.0);
 }
 
 #endif // MAXENT_DENOISER_TEMPORAL_RESPONSE_GLSL

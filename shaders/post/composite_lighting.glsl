@@ -40,16 +40,47 @@ layout(location = 0) out vec4 fragColor;
 
 #include "/lib/debug/lighting_views.glsl"
 
-vec3 projectDiffuseLighting(MaxEntEncoding encoded, vec3 normal,
+bool useHemisphereDiffuseDecoder() {
+    #if DIFFUSE_CLOSURE_COMPARE
+    return gl_FragCoord.x >= DIFFUSE_CLOSURE_COMPARE_SPLIT
+        * float(resolution_global.x);
+    #else
+    return DIFFUSE_CLOSURE == 1;
+    #endif
+}
+
+vec3 projectDiffuseLighting(MaxEntEncoding encoded, vec3 normal, vec3 Ng,
         vec3 primaryRay, float ggxAlpha, vec3 diffuseAlbedo) {
     #if EON_ENABLED
     // EON owns the nonlinear albedo response, so diffuseAlbedo must be passed
     // into the BRDF rather than multiplied after projection. Dirt RT stores
     // GGX alpha; EON's roughness parameter is its square root.
-    return eon_project_maxent(encoded.maxEntY, encoded.CoCg,
+    if (useHemisphereDiffuseDecoder() && ggxAlpha <= 1e-12) {
+        if (dot(normal, -normalize(primaryRay)) <= 0.0) return vec3(0.0);
+        return project_hemisphere_irradiance(encoded, Ng, normal)
+            * diffuseAlbedo / PI;
+    }
+    vec3 projected = eon_project_maxent(encoded.maxEntY, encoded.CoCg,
         normal, -normalize(primaryRay),
         sqrt(clamp(ggxAlpha, 0.0, 1.0)), diffuseAlbedo);
+    if (useHemisphereDiffuseDecoder()) {
+        float omega = encoded.maxEntY.w;
+        if (omega <= 1e-8) return vec3(0.0);
+        // Use unit energy so the baseline's low-light early-out cannot turn
+        // a small denominator into a large response-ratio amplification.
+        vec4 unitMoment = vec4(encoded.maxEntY.xyz / omega, 1.0);
+        float sphereIrradiance = maxent_irradiance(unitMoment, normal);
+        float hemisphereIrradiance = maxent_hemisphere_irradiance(
+            unitMoment, Ng, normal);
+        // Exact hemisphere cosine for Lambert; EON's normalized roughness
+        // factor retains the existing spherical approximation. This is not
+        // an exact convolution of the full rough BRDF on the hemisphere.
+        projected *= hemisphereIrradiance / max(sphereIrradiance, 1e-12);
+    }
+    return projected;
     #else
+    if (useHemisphereDiffuseDecoder())
+        return project_hemisphere_irradiance(encoded, Ng, normal) * diffuseAlbedo;
     return project_maxent_irradiance(encoded, normal) * diffuseAlbedo;
     #endif
 }
@@ -99,6 +130,21 @@ void main() {
     #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_FILTERED_MONTE_CARLO_VARIANCE
     fragColor.xyz = surfaceMask < 0.5 ? vec3(0.0)
         : debugMonteCarloVariance(debugReadSpecularFilteredMonteCarloStandardDeviation(xy));
+    return;
+    #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_ESTIMATOR_VARIANCE || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_ESTIMATOR_VARIANCE
+    vec4 gateMomentUnused;
+    float gateSigma, gateAlphaUnused;
+    debugReadGateState(xy, gateMomentUnused, gateSigma, gateAlphaUnused);
+    fragColor.xyz = surfaceMask < 0.5 ? vec3(0.0)
+        : debugMonteCarloVariance(gateSigma);
+    return;
+    #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_CURRENT_WEIGHT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_CURRENT_WEIGHT
+    vec4 gateMomentUnused;
+    float gateSigmaUnused, gateAlpha;
+    debugReadGateState(xy, gateMomentUnused, gateSigmaUnused, gateAlpha);
+    fragColor.xyz = surfaceMask < 0.5 ? vec3(0.0)
+        : (gateAlpha < 0.0 ? vec3(1.0, 0.0, 1.0)
+            : jetColormap(clamp(gateAlpha, 0.0, 1.0)));
     return;
     #endif
 
@@ -194,7 +240,7 @@ void main() {
         rdVal, textureNormal, geometryNormal, rough,
         primaryCs, primaryS, primaryEtaRatio);
     vec3 diffuseLighting = projectDiffuseLighting(
-        tmp.data_swap, textureNormal, rdVal, rough, diffAlbedo);
+        tmp.data_swap, textureNormal, geometryNormal, rdVal, rough, diffAlbedo);
 
     // MaxEnt 漫反射投影使用微法线；EON 开启时同时恢复粗糙漫反射响应。
 
@@ -222,7 +268,7 @@ void main() {
     #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_DIFFUSE_IRRADIANCE
     // Diffuse projection without the material diffuse-albedo multiplier.
     fragColor.xyz = projectDiffuseLighting(
-        tmp.data_swap, textureNormal, rdVal, rough, vec3(1.0));
+        tmp.data_swap, textureNormal, geometryNormal, rdVal, rough, vec3(1.0));
 
     #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_PRIMARY_SURFACE_LIGHT
     fragColor.xyz = lightVal;
@@ -257,7 +303,8 @@ void main() {
         MaxEntEncoding temporalHistory;
         float effectiveSamples, rootMeanY2Unused;
         readDiffuseHist(xy, temporalHistory, effectiveSamples, rootMeanY2Unused);
-        fragColor.xyz = projectDiffuseLighting(temporalHistory, geometryNormal, rdVal, rough, vec3(1.0));
+        fragColor.xyz = projectDiffuseLighting(temporalHistory, geometryNormal,
+            geometryNormal, rdVal, rough, vec3(1.0));
     }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_FINAL_NORMALIZED_FIRST_MOMENT
@@ -267,6 +314,19 @@ void main() {
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_KISH_EFFECTIVE_SAMPLES
     // Blue is N_eff=1; red approaches the FP16 metadata storage limit.
     fragColor.xyz = debugKishEffectiveSamples(tmp.weight);
+
+    #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_FILTERED_CURRENT
+    {
+        vec4 gateMoment;
+        float gateSigmaUnused, gateAlphaUnused;
+        debugReadGateState(xy, gateMoment, gateSigmaUnused, gateAlphaUnused);
+        MaxEntEncoding gateSignal;
+        gateSignal.maxEntY = gateMoment;
+        gateSignal.CoCg = vec2(0.0);
+        fragColor.xyz = gateSigmaUnused < 0.0 ? vec3(1.0, 0.0, 1.0)
+            : projectDiffuseLighting(gateSignal, geometryNormal, geometryNormal, rdVal,
+                rough, vec3(1.0));
+    }
 
     // ---------------------------------------------------------------------
     // Specular denoiser (30-38). Views 33 and 36-38 return above.
@@ -304,6 +364,19 @@ void main() {
         float trackingHitDistance, resolvedHistoryContribution;
         debugReadSpecularTemporalState(xy, debugSignalWords, trackingHitDistance, resolvedHistoryContribution);
         fragColor.xyz = jetColormap(clamp(resolvedHistoryContribution, 0.0, 1.0));
+    }
+
+    #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_FILTERED_CURRENT
+    {
+        vec4 gateMoment;
+        float gateSigmaUnused, gateAlphaUnused;
+        debugReadGateState(xy, gateMoment, gateSigmaUnused, gateAlphaUnused);
+        SpecularMaxEnt gateSignal;
+        gateSignal.maxEntY = gateMoment;
+        gateSignal.CoCg = vec2(0.0);
+        fragColor.xyz = gateSigmaUnused < 0.0 ? vec3(1.0, 0.0, 1.0)
+            : projectSpecularMaxEnt(gateSignal, rdVal, textureNormal,
+                geometryNormal, rough, primaryCs, primaryS, primaryEtaRatio);
     }
 
     // ---------------------------------------------------------------------

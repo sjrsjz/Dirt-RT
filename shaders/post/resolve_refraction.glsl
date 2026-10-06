@@ -69,7 +69,7 @@ vec3 resolvePSRRefraction(uvec2 xy, out bool reusedScreen) {
                     background.maxEntY /= acceptedWeight;
                     background.CoCg /= acceptedWeight;
                     resolved = projectDiffuseLighting(background,
-                        psr.macroNormal, psr.refractedDirection,
+                        psr.macroNormal, psr.geometryNormal, psr.refractedDirection,
                         psr.roughness, psr.diffuseAlbedo);
                     reusedScreen = true;
                 }

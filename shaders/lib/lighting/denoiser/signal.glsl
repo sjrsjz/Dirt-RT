@@ -5,30 +5,26 @@
 
 // Generic 16-byte input/output ABI for the MaxEnt denoiser.
 //
-// Word layout: uvec4 (proposal images use RGBA32UI; scratch_io.glsl defines
-// the reversible transport into the independent-current scratch images).
+// Word layout: uvec4 in RGBA32UI lighting images.
 //   x = packHalf2x16(maxEntY.xy)
 //   y = packHalf2x16(maxEntY.zw)
 //   z = packHalf2x16(CoCg.xy)
 //   w = packHalf2x16(standardDeviation, virtualDistance)
 //
 // maxEntY.xyz is the directional first moment, maxEntY.w is total luminance,
-// and CoCg carries chroma. standardDeviation stores sqrt(estimator variance)
-// in the local Bures metric: preparation divides observation variance by the
-// center's raw temporal N_eff once (independent-current starts at N=1).
+// and CoCg normally carries chroma. standardDeviation stores sqrt(estimator
+// variance) in the local Bures metric. The main-chain seed divides observation
+// variance by the committed raw N_eff. During the three gate passes,
+// CoCg.x carries filtered observation sigma and CoCg.y preserves the original
+// center observation sigma, which the main seed prefers when it is known.
 // Each A-Trous pass propagates uncertainty with its actual squared weights and
 // a per-step overlap-correlation closure. No spatial N_eff is propagated.
 // Pack/unpack never performs a hidden sqrt or square.
 // Camera-relative radial virtual distance is independent. Input and
-// output use the same word layout; the storage adapters own the two separate
-// ping-pong streams and their image formats.
-//
-// Spatial roles use this same ABI in both signal domains. From variance
-// preparation onward, proposal carries maxEntY/sigma/virtualDistance with
-// CoCg=0; independent current carries maxEntY/CoCg/sigma with virtualDistance=0.
-// Their accumulators omit those unused statistics. The last spatial step
-// publishes only current; role pruning does not change the generic word layout
-// or persistent history fields. Resolve reconstructs public distance separately.
+// output use the same word layout. One colortex4/5 ping-pong stream carries
+// maxEntY, CoCg, sigma and virtual distance through every spatial step.
+// Resolve publishes this signal directly; persistent history replaces virtual
+// distance with its history metadata. Public reflection distance is rebuilt.
 //
 // sigma=-1 marks invalid light; sigma=-2 preserves light with unknown variance.
 // Geometry is supplied separately by the signal policy.
@@ -44,6 +40,15 @@ struct DenoiserMaxEntSignal {
     float standardDeviation;
     float virtualDistance;
 };
+
+// The raw temporal estimator needs observation uncertainty, not the gate's
+// filtered estimator sigma. Preserve the center estimate when it is known;
+// otherwise retain the observation estimate recovered by the gate's accepted
+// neighborhood. This uses the same local-stationarity fallback as sigma donors.
+float denoiserGateObservationSigmaForRawEstimate(DenoiserMaxEntSignal gate) {
+    return denoiserSigmaKnown(gate.CoCg.y) ? gate.CoCg.y
+        : denoiserSigmaOrUnknown(gate.CoCg.x);
+}
 
 DenoiserMaxEntSignal denoiserEmptyMaxEntSignal() {
     DenoiserMaxEntSignal signal;

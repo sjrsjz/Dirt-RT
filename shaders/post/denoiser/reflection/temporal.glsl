@@ -1,11 +1,11 @@
 #version 430 core
 
-// Purpose: reproject reflection raw/filtered histories and build the provisional temporal proposal.
+// Purpose: reproject reflection raw and filtered histories for gate resolve.
 // Dispatch: 8x8.
 // Reads: colortex6 raw reflection, previous raw/virtual history, compact
 // geometry, motion, and ray0's shared surface-denoised reprojection.
-// Writes: colorimg4 proposal, colorimg5 raw reprojection, filtered-history reprojection scratch.
-// Persistent side effects: none; resolve.glsl owns the accepted history update.
+// Writes: colorimg5 raw reprojection and filtered-history reprojection scratch.
+// Persistent side effects: none; gate_resolve.glsl owns the accepted raw-history update.
 // Invalid representation: zero image words plus invalid filtered reprojection metadata.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -15,7 +15,6 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #include "/lib/math/statistics.glsl"
 
 uniform usampler2D colortex6;
-layout(rgba32ui) uniform writeonly uimage2D colorimg4;
 layout(rgba32ui) uniform writeonly uimage2D colorimg5;
 
 #include "/post/denoiser/reflection/reprojection.glsl"
@@ -60,12 +59,8 @@ void main() {
 
     MaxEntSpecularInput noisy = maxentUnpackSpecularInput(
         texelFetch(colortex6, ivec2(pixel), 0));
-    float noisyY = noisy.signal.maxEntY.w;
-    float noisyM2 = noisyY * noisyY;
-
     MaxEntGeometry currentGeometry = maxentLoadGeometry(pixel);
     if (!currentGeometry.valid) {
-        imageStore(colorimg4, ivec2(pixel), uvec4(0u));
         imageStore(colorimg5, ivec2(pixel), uvec4(0u));
         writeMaxEntSpecularDenoisedReprojectionInvalid(pixel);
         debugWriteSpecularTemporalStateInvalid(pixel);
@@ -186,25 +181,15 @@ void main() {
             + virtualBranchWeight * vmbConfidence * hitConfidence) / branchWeightSum : 0.0;
     }
 
-    MaxEntTemporalSignal temporal;
     if (history.found) {
-        float alphaFloor = 1.0 - clamp(historyConfidence, 0.0, 1.0);
-        // Build the fixed-alpha provisional estimator consumed by variance preparation and A-Trous.
-        // Final resolve evaluates the tuned response and corrects it with the independent-current branch.
-        float proposalAlpha = clamp(
-            float(MAXENT_TEMPORAL_FIXED_ALPHA), 0.0, 1.0);
-        SpecularMaxEnt historySignal = unpackSpecularMaxEnt(
-            history.signalWords);
-        temporal.signal = maxentMixMaxEnt(historySignal, noisy.signal,
-            proposalAlpha);
-        temporal.rootMeanY2 = sqrt(mix(history.meanY2, noisyM2, proposalAlpha));
-        temporal.historyEffectiveSamples = statisticsKishUpdateEffectiveSampleCount(
-            history.historyEffectiveSamples, proposalAlpha);
+        // Gate resolve reconstructs beta from these FP16 fields. Quantize the
+        // floor and raw-history count together without constructing a proposal.
+        vec2 responseState = unpackHalf2x16(maxentPackHalf2(
+            1.0 - clamp(historyConfidence, 0.0, 1.0), history.historyEffectiveSamples));
+        float alphaFloor = responseState.x;
+        history.historyEffectiveSamples = responseState.y;
         maxentPublishDenoisedReprojection(history, alphaFloor, currentTrackingHitDistance);
     } else {
-        temporal.signal = noisy.signal;
-        temporal.rootMeanY2 = abs(noisyY);
-        temporal.historyEffectiveSamples = 1.0;
         writeMaxEntSpecularDenoisedReprojectionInvalid(pixel, currentTrackingHitDistance);
     }
 
@@ -214,9 +199,6 @@ void main() {
         : emptySpecularMaxEnt();
     reprojectedTemporal.rootMeanY2 = history.found ? sqrt(history.meanY2) : 0.0;
     reprojectedTemporal.historyEffectiveSamples = history.found ? history.historyEffectiveSamples : 0.0;
-    imageStore(colorimg4, ivec2(pixel), maxentPackTemporal(temporal));
     imageStore(colorimg5, ivec2(pixel), history.found
         ? maxentPackTemporal(reprojectedTemporal) : uvec4(0u));
-    debugWriteSpecularTemporalState(pixel, packSpecularMaxEnt(temporal.signal),
-        noisy.hitDistance, 0.0);
 }

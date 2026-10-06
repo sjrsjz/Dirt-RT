@@ -1,3 +1,5 @@
+// Legacy dual-stream transport, retained for archived audit fixtures only.
+// No production denoiser pass includes this file.
 #ifndef MAXENT_DENOISER_SCRATCH_IO_GLSL
 #define MAXENT_DENOISER_SCRATCH_IO_GLSL
 

@@ -1,7 +1,6 @@
 #version 430 core
-
 #define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY
-#define MAXENT_ATROUS_SMALL_KERNEL
-#define MAXENT_ATROUS_WRITE_ALTERNATE
-#define MAXENT_ATROUS_STEP 4
-#include "/post/denoiser/diffuse/atrous_pass.glsl"
+#define MAXENT_GATE_STAGE 2
+#define MAXENT_GATE_WRITE_ALTERNATE
+#define MAXENT_GATE_RADIUS_SCALE 2.0
+#include "/post/denoiser/diffuse/gate_pass.glsl"

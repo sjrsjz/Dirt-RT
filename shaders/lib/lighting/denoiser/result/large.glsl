@@ -1,7 +1,7 @@
-#ifndef MAXENT_DENOISER_ATROUS_LARGE_GLSL
-#define MAXENT_DENOISER_ATROUS_LARGE_GLSL
+#ifndef MAXENT_RESULT_DENOISER_LARGE_GLSL
+#define MAXENT_RESULT_DENOISER_LARGE_GLSL
 
-// Same policy interface as atrous_small.glsl, except stores are
+// Large-kernel result-filter schedule. Stores are
 // owned by the including compute pass. Both signal domains use an 8x8
 // workgroup for cooperative virtual-normal reconstruction.
 
@@ -22,11 +22,11 @@ const vec4 DENOISER_SPATIAL_POISSON_8[8] = vec4[](
         vec4(0.7836658, -0.4208784, 0.8895339, 0.67328),
         vec4(0.1564120, -0.8198990, 0.8346850, 0.70589));
 
-bool denoiserSpatialLargeInBounds(ivec2 pixel, ivec2 size) {
+bool denoiserResultLargeInBounds(ivec2 pixel, ivec2 size) {
     return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, size));
 }
 
-vec4 denoiserSpatialLargePackVirtualPosition(
+vec4 denoiserResultLargePackVirtualPosition(
         ivec2 pixel, uvec4 signalWords) {
     vec3 position;
     if (!denoiserSpatialTryVirtualWorldPositionFromWords(
@@ -35,25 +35,24 @@ vec4 denoiserSpatialLargePackVirtualPosition(
     return vec4(position, 1.0);
 }
 
-vec3 denoiserSpatialLargeReadVirtualPosition(uint tileIndex, vec3 fallback) {
+vec3 denoiserResultLargeReadVirtualPosition(uint tileIndex, vec3 fallback) {
     vec4 packedPosition = denoiserSpatialLargeTileVirtualPosition[tileIndex];
     return packedPosition.w > 0.0 ? packedPosition.xyz : fallback;
 }
 
-bool denoiserSpatialFilterLarge(ivec2 pixel,
-        out DenoiserMaxEntSignal outputSignal,
-        out DenoiserMaxEntSignal outputIndependentCurrent) {
+bool denoiserResultFilterLarge(ivec2 pixel,
+        out DenoiserMaxEntSignal outputSignal) {
     ivec2 size = denoiserSpatialImageSize();
     uvec2 localID = gl_LocalInvocationID.xy;
     ivec2 tileOrigin = ivec2(gl_WorkGroupID.xy * uint(DENOISER_SPATIAL_LARGE_WORKGROUP_SIZE)) - ivec2(1);
 
     uint centerIndex = (localID.y + 1u) * uint(DENOISER_SPATIAL_LARGE_TILE_SIZE) + localID.x + 1u;
     uvec4 centerSignalWords = denoiserInvalidMaxEntSignalWords();
-    if (denoiserSpatialLargeInBounds(pixel, size)) {
+    if (denoiserResultLargeInBounds(pixel, size)) {
         centerSignalWords = denoiserSpatialLoadSignalWords(pixel);
     }
     denoiserSpatialLargeTileVirtualPosition[centerIndex] =
-        denoiserSpatialLargePackVirtualPosition(pixel, centerSignalWords);
+        denoiserResultLargePackVirtualPosition(pixel, centerSignalWords);
 
     // The 8x8 interior is written exactly once by its owning invocation.
     // Cooperatively fetch only the 36 one-pixel halo entries.
@@ -71,8 +70,8 @@ bool denoiserSpatialFilterLarge(ivec2 pixel,
 
         ivec2 sourcePixel = tileOrigin + ivec2(tileX, tileY);
         vec4 packedPosition = vec4(0.0);
-        if (denoiserSpatialLargeInBounds(sourcePixel, size)) {
-            packedPosition = denoiserSpatialLargePackVirtualPosition(
+        if (denoiserResultLargeInBounds(sourcePixel, size)) {
+            packedPosition = denoiserResultLargePackVirtualPosition(
                     sourcePixel,
                     denoiserSpatialLoadSignalWords(sourcePixel));
         }
@@ -81,13 +80,9 @@ bool denoiserSpatialFilterLarge(ivec2 pixel,
 
     barrier();
     outputSignal = denoiserEmptyMaxEntSignal();
-    outputIndependentCurrent = denoiserEmptyMaxEntSignal();
-    if (!denoiserSpatialLargeInBounds(pixel, size)) return false;
+    if (!denoiserResultLargeInBounds(pixel, size)) return false;
 
-    uvec4 centerCurrentWords =
-        denoiserSpatialLoadIndependentCurrentWords(pixel);
-    if (!denoiserSpatialPreparedSignalWordsValid(centerSignalWords)
-            || !denoiserSpatialPreparedSignalWordsValid(centerCurrentWords))
+    if (!denoiserSpatialPreparedSignalWordsValid(centerSignalWords))
         return false;
     uvec4 centerGeometryWords = denoiserSpatialLoadGeometryWords(pixel);
     if (!denoiserSpatialGeometryWordsValid(centerGeometryWords))
@@ -96,12 +91,11 @@ bool denoiserSpatialFilterLarge(ivec2 pixel,
         denoiserSpatialDecodeCenterGeometry(centerGeometryWords, pixel);
 
     DenoiserMaxEntSignal centerSignal = denoiserUnpackMaxEntSignalTrusted(centerSignalWords);
-    DenoiserMaxEntSignal centerCurrent =
-        denoiserUnpackMaxEntSignalTrusted(centerCurrentWords);
     if (!statisticsValidEffectiveSampleCount(centerGeometry.effectiveSamples))
         return false;
     float surfaceRejectionScale = denoiserSpatialDistanceRejectionScale(
         centerGeometry.surfaceDistance, float(size.y));
+    float centerRejectionSigma = centerSignal.standardDeviation;
     MaxEntLightMetric centerMetric = maxentPrepareLightMetric(centerSignal.maxEntY);
     float virtualDistanceAlpha = centerGeometry.ggxAlpha;
     vec3 centerVirtualPosition =
@@ -110,19 +104,15 @@ bool denoiserSpatialFilterLarge(ivec2 pixel,
             centerGeometry.ggxAlpha, centerSignal.virtualDistance);
     uint rowStride = uint(DENOISER_SPATIAL_LARGE_TILE_SIZE);
 
-    vec3 virtualTangentX = -denoiserSpatialLargeReadVirtualPosition(centerIndex - 1u, centerVirtualPosition);
-    virtualTangentX += denoiserSpatialLargeReadVirtualPosition(centerIndex + 1u, centerVirtualPosition);
-    vec3 virtualTangentY = -denoiserSpatialLargeReadVirtualPosition(centerIndex - rowStride, centerVirtualPosition);
-    virtualTangentY += denoiserSpatialLargeReadVirtualPosition(centerIndex + rowStride, centerVirtualPosition);
+    vec3 virtualTangentX = -denoiserResultLargeReadVirtualPosition(centerIndex - 1u, centerVirtualPosition);
+    virtualTangentX += denoiserResultLargeReadVirtualPosition(centerIndex + 1u, centerVirtualPosition);
+    vec3 virtualTangentY = -denoiserResultLargeReadVirtualPosition(centerIndex - rowStride, centerVirtualPosition);
+    virtualTangentY += denoiserResultLargeReadVirtualPosition(centerIndex + rowStride, centerVirtualPosition);
     vec3 centerVirtualNormal = denoiserSpatialVirtualNormal(
         virtualTangentX, virtualTangentY, centerGeometry.primaryRay);
     float lightDifferenceScale = DENOISER_SPATIAL_PHI_LUMINANCE;
 
-#if DENOISER_SPATIAL_ACCUMULATE_PROPOSAL
-    DenoiserSpatialAccumulator accum = denoiserSpatialBeginAccumulation(centerSignal);
-#endif
-    DenoiserSpatialCurrentAccumulator currentAccum =
-        denoiserSpatialBeginCurrentAccumulation(centerCurrent);
+    DenoiserResultAccumulator accum = denoiserResultBegin(centerSignal);
 
     // Independent per-pixel rotation avoids exposing the 8x8 workgroup grid
     // through correlated Poisson directions. Use a scalar integer hash here:
@@ -137,17 +127,14 @@ bool denoiserSpatialFilterLarge(ivec2 pixel,
 
     for (int i = 0; i < 8; ++i) {
         ivec2 samplePixel = pixel + ivec2(round(rotation * DENOISER_SPATIAL_POISSON_8[i].xy));
-        if (!denoiserSpatialLargeInBounds(samplePixel, size)) continue;
+        if (!denoiserResultLargeInBounds(samplePixel, size)) continue;
 
         float kernelWeight = DENOISER_SPATIAL_POISSON_8[i].w;
-#include "/lib/lighting/denoiser/atrous_tap.glsl"
+#include "/lib/lighting/denoiser/result/tap.glsl"
     }
 
-#if DENOISER_SPATIAL_ACCUMULATE_PROPOSAL
-    outputSignal = denoiserSpatialResolve(accum, DENOISER_SPATIAL_STEP);
-#endif
-    outputIndependentCurrent = denoiserSpatialResolve(currentAccum, DENOISER_SPATIAL_STEP);
+    outputSignal = denoiserResultResolve(accum, DENOISER_SPATIAL_STEP);
     return true;
 }
 
-#endif // MAXENT_DENOISER_ATROUS_LARGE_GLSL
+#endif // MAXENT_RESULT_DENOISER_LARGE_GLSL

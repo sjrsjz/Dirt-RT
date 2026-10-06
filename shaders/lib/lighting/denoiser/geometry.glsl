@@ -18,7 +18,7 @@
 
 // Small kernels supply a cooperatively reconstructed FP32 ray tile. Large
 // Poisson gathers reconstruct directly because their footprint is sparse.
-#ifdef MAXENT_ATROUS_SMALL_KERNEL
+#ifdef DENOISER_SPATIAL_SMALL_KERNEL
 vec3 denoiserSpatialPrimaryRay(ivec2 pixel);
 #else
 vec3 denoiserSpatialPrimaryRay(ivec2 pixel) {

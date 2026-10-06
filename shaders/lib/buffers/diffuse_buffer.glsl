@@ -19,7 +19,7 @@
 // N=5: Alternate history geometry for race-free frame ping-pong.
 // N=6..7: Exact previous/current denoiser output ping-pong. Before temporal,
 //         current parity holds ray1's shared filtered-history reprojection.
-// Independent-current scratch uses the two bloom images before bloom begins.
+// Spatial lighting uses one colortex4/5 ping-pong stream.
 //
 // .w lane uses packHalf2x16: Kish N_eff:f16 + rootMeanY2:f16.
 // Storage APIs accept sqrt(E[Y²]) directly. Arithmetic code squares it only

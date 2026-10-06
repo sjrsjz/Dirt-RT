@@ -1,7 +1,6 @@
 #ifndef MATERIAL_GLSL
 #define MATERIAL_GLSL
 #include "/lib/settings.glsl"
-const float EMISSION_INTENSITY = 15.0;
 
 // LabPBR 1.3 predefined-metal F0 values derived from the standard's complex
 // IOR table. Values 238-254 are reserved; as permitted by LabPBR they fall

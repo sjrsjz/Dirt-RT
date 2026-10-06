@@ -2,6 +2,7 @@
 #define MAXENT_ENCODE_GLSL
 
 #include "/lib/lighting/maxent.glsl"
+#include "/lib/lighting/hemisphere_g4.glsl"
 
 // ===========================================================================
 // MaxEnt light encoding — application-layer encode/decode/project/compose
@@ -46,6 +47,52 @@ vec3 project_maxent_irradiance(MaxEntEncoding encoded, vec3 N)
     vec3 total_RGB = vec3(t + Co, Y + Cg, t - Co);
 
     return max(total_RGB * attenuation, vec3(0.0));
+}
+
+// Decoder-only feasibility handling. Never project the stored/filterable
+// moments: their linear interpolation and estimator statistics stay intact.
+// Returns irradiance before material albedo and the Lambertian 1/pi.
+float maxent_hemisphere_irradiance(vec4 encoded, vec3 Ng, vec3 Ns) {
+    float omega = encoded.w;
+    if (omega <= 1e-8 || any(isnan(encoded)) || any(isinf(encoded)))
+        return 0.0;
+    vec3 mean = encoded.xyz / omega;
+    float signedB = dot(mean, Ng);
+    vec3 tangent = mean - signedB * Ng;
+    float b = max(signedB, 0.0);
+    // Project only the query state onto the closed hemisphere moment cone.
+    // A hard sphere fallback at b=1e-4 caused large brightness steps while
+    // reprojected history converged. Stored/filterable moments stay linear.
+    mean = tangent + b * Ng;
+    float magnitude = length(mean);
+    // Match EON's FP16 directional-atom tolerance. Normalize moments that
+    // round outside the unit ball instead of feeding them to the inverse.
+    if (magnitude >= 1.0 - 2e-3)
+        return omega * max(dot(mean / magnitude, Ns), 0.0);
+    float d = sqrt(max(1.0 - dot(tangent, tangent), 1e-12));
+    float relativeHeight = b / d;
+    if (relativeHeight >= 0.002)
+        return omega * hemisphere_g4_cosine_response(mean, Ng, Ns);
+    // The elementary interior expression is ill-conditioned in FP32 near
+    // b=0. Use its analytic horizon limit with a small normal-moment term;
+    // this preserves the aligned response b and the first-moment symmetry.
+    float grazing = hemisphere_g4_horizon_response(tangent, Ng, Ns)
+        + b * max(dot(Ng, Ns), 0.0);
+    if (relativeHeight <= 0.0005)
+        return omega * clamp(grazing, 0.0, 1.0);
+    float interior = hemisphere_g4_cosine_response(mean, Ng, Ns);
+    float blend = smoothstep(0.0005, 0.002, relativeHeight);
+    return omega * clamp(mix(grazing, interior, blend), 0.0, 1.0);
+}
+
+vec3 project_hemisphere_irradiance(MaxEntEncoding encoded, vec3 Ng, vec3 Ns) {
+    float omega = encoded.maxEntY.w;
+    if (omega <= 1e-8) return vec3(0.0);
+    float response = maxent_hemisphere_irradiance(encoded.maxEntY, Ng, Ns) / omega;
+    float t = omega - encoded.CoCg.y;
+    vec3 totalRgb = vec3(t + encoded.CoCg.x, omega + encoded.CoCg.y,
+        t - encoded.CoCg.x);
+    return max(totalRgb, vec3(0.0)) * response;
 }
 
 // MaxEnt composition primitives

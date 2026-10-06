@@ -1,17 +1,16 @@
-#ifndef MAXENT_DENOISER_ATROUS_SMALL_GLSL
-#define MAXENT_DENOISER_ATROUS_SMALL_GLSL
+#ifndef MAXENT_RESULT_DENOISER_SMALL_GLSL
+#define MAXENT_RESULT_DENOISER_SMALL_GLSL
 
 // Compile-time policy interface required from the including pass:
 //   ivec2 denoiserSpatialImageSize()
 //   uvec4 denoiserSpatialLoadGeometryWords(ivec2 pixel)
 //   uvec4 denoiserSpatialLoadSignalWords(ivec2 pixel)
-//   uvec4 denoiserSpatialLoadIndependentCurrentWords(ivec2 pixel)
 //   DenoiserSpatialCenterGeometry denoiserSpatialDecodeCenterGeometry(words, pixel)
-//   void denoiserSpatialStore(ivec2 pixel, DenoiserMaxEntSignal signal,
-//       DenoiserMaxEntSignal independentCurrent)
+//   void denoiserSpatialStore(ivec2 pixel, DenoiserMaxEntSignal signal)
 //   void denoiserSpatialStoreInvalid(ivec2 pixel)
 // Required macros:
-//   DENOISER_SPATIAL_STEP, DENOISER_SPATIAL_PHI_LUMINANCE
+//   DENOISER_SPATIAL_STEP, DENOISER_SPATIAL_PHI_LUMINANCE,
+//   MAXENT_RESULT_SMALL_KERNEL
 
 // Two bits per tap encode each offset component plus one. The diagonal mask
 // preserves the existing eight-tap order without dynamically indexed arrays.
@@ -22,55 +21,52 @@ const uint DENOISER_SPATIAL_GRID_X_BITS = 0x9224u;
 const uint DENOISER_SPATIAL_GRID_Y_BITS = 0xa940u;
 const uint DENOISER_SPATIAL_DIAGONAL_BITS = 0xa5u;
 
-bool denoiserSpatialInBounds(ivec2 pixel, ivec2 size) {
+bool denoiserResultInBounds(ivec2 pixel, ivec2 size) {
     return all(greaterThanEqual(pixel, ivec2(0)))
         && all(lessThan(pixel, size));
 }
 
-vec3 denoiserSpatialLoadVirtualPosition(
+vec3 denoiserResultLoadVirtualPosition(
     ivec2 pixel, ivec2 size, vec3 fallback) {
-    if (!denoiserSpatialInBounds(pixel, size)) return fallback;
+    if (!denoiserResultInBounds(pixel, size)) return fallback;
     return denoiserSpatialVirtualWorldPositionFromWords(
         pixel, denoiserSpatialLoadSignalWords(pixel), fallback);
 }
 
-#define DENOISER_RAY_TILE_SIZE (16 + 2 * DENOISER_SPATIAL_STEP)
-#define DENOISER_RAY_TILE_AREA (DENOISER_RAY_TILE_SIZE * DENOISER_RAY_TILE_SIZE)
+#define DENOISER_RESULT_RAY_TILE_SIZE (16 + 2 * DENOISER_SPATIAL_STEP)
+#define DENOISER_RESULT_RAY_TILE_AREA (DENOISER_RESULT_RAY_TILE_SIZE * DENOISER_RESULT_RAY_TILE_SIZE)
 // Share the exact FP32 result, including projection jitter and world rotation.
 // Each source ray serves several tap and virtual-normal queries; storing it
 // avoids repeating projection reciprocals, normalization and matrix products.
 // Split xyz into vec2 + float to avoid shared vec3 padding.
-shared vec2 denoiserRayTileXY[DENOISER_RAY_TILE_AREA];
-shared float denoiserRayTileZ[DENOISER_RAY_TILE_AREA];
+shared vec2 denoiserResultRayTileXY[DENOISER_RESULT_RAY_TILE_AREA];
+shared float denoiserResultRayTileZ[DENOISER_RESULT_RAY_TILE_AREA];
 vec3 denoiserSpatialPrimaryRay(ivec2 pixel) {
     ivec2 origin = ivec2(gl_WorkGroupID.xy * 16u) - ivec2(DENOISER_SPATIAL_STEP);
     ivec2 p = pixel - origin;
-    uint index = uint(p.y * DENOISER_RAY_TILE_SIZE + p.x);
-    return vec3(denoiserRayTileXY[index], denoiserRayTileZ[index]);
+    uint index = uint(p.y * DENOISER_RESULT_RAY_TILE_SIZE + p.x);
+    return vec3(denoiserResultRayTileXY[index], denoiserResultRayTileZ[index]);
 }
 
 void main() {
     // The +/- step halo also contains the four +/- 1 virtual-normal samples.
     // All lanes, including out-of-image lanes, must reach the barrier.
     ivec2 rayOrigin = ivec2(gl_WorkGroupID.xy * 16u) - ivec2(DENOISER_SPATIAL_STEP);
-    for (uint index = gl_LocalInvocationIndex; index < uint(DENOISER_RAY_TILE_AREA); index += 256u) {
-        ivec2 p = rayOrigin + ivec2(index % uint(DENOISER_RAY_TILE_SIZE), index / uint(DENOISER_RAY_TILE_SIZE));
+    for (uint index = gl_LocalInvocationIndex; index < uint(DENOISER_RESULT_RAY_TILE_AREA); index += 256u) {
+        ivec2 p = rayOrigin + ivec2(index % uint(DENOISER_RESULT_RAY_TILE_SIZE), index / uint(DENOISER_RESULT_RAY_TILE_SIZE));
         // No output references out-of-image halo slots; avoid unsigned wrap
         // during their otherwise unused ray reconstruction.
         vec3 ray = reconstructPrimaryRay(uvec2(max(p, ivec2(0))));
-        denoiserRayTileXY[index] = ray.xy;
-        denoiserRayTileZ[index] = ray.z;
+        denoiserResultRayTileXY[index] = ray.xy;
+        denoiserResultRayTileZ[index] = ray.z;
     }
     barrier();
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = denoiserSpatialImageSize();
-    if (!denoiserSpatialInBounds(pixel, size)) return;
+    if (!denoiserResultInBounds(pixel, size)) return;
 
     uvec4 centerSignalWords = denoiserSpatialLoadSignalWords(pixel);
-    uvec4 centerCurrentWords =
-        denoiserSpatialLoadIndependentCurrentWords(pixel);
-    if (!denoiserSpatialPreparedSignalWordsValid(centerSignalWords)
-            || !denoiserSpatialPreparedSignalWordsValid(centerCurrentWords)) {
+    if (!denoiserSpatialPreparedSignalWordsValid(centerSignalWords)) {
         denoiserSpatialStoreInvalid(pixel);
         return;
     }
@@ -83,8 +79,6 @@ void main() {
     DenoiserSpatialCenterGeometry centerGeometry =
         denoiserSpatialDecodeCenterGeometry(centerGeometryWords, pixel);
     DenoiserMaxEntSignal centerSignal = denoiserUnpackMaxEntSignalTrusted(centerSignalWords);
-    DenoiserMaxEntSignal centerCurrent =
-        denoiserUnpackMaxEntSignalTrusted(centerCurrentWords);
     if (!statisticsValidEffectiveSampleCount(centerGeometry.effectiveSamples)) {
         denoiserSpatialStoreInvalid(pixel);
         return;
@@ -92,6 +86,7 @@ void main() {
 
     float surfaceRejectionScale = denoiserSpatialDistanceRejectionScale(
             centerGeometry.surfaceDistance, float(size.y));
+    float centerRejectionSigma = centerSignal.standardDeviation;
     MaxEntLightMetric centerMetric = maxentPrepareLightMetric(centerSignal.maxEntY);
     float virtualDistanceAlpha = centerGeometry.ggxAlpha;
     vec3 centerVirtualPosition = denoiserSpatialVirtualWorldPosition(
@@ -100,16 +95,14 @@ void main() {
             centerGeometry.ggxAlpha, centerSignal.virtualDistance);
     // Accumulate tangents in place so four decoded positions do not have to
     // remain live across the last neighbor fetch.
-    vec3 virtualTangentX = -denoiserSpatialLoadVirtualPosition(pixel + ivec2(-1, 0), size, centerVirtualPosition);
-    virtualTangentX += denoiserSpatialLoadVirtualPosition(pixel + ivec2(1, 0), size, centerVirtualPosition);
-    vec3 virtualTangentY = -denoiserSpatialLoadVirtualPosition(pixel + ivec2(0, -1), size, centerVirtualPosition);
-    virtualTangentY += denoiserSpatialLoadVirtualPosition(pixel + ivec2(0, 1), size, centerVirtualPosition);
+    vec3 virtualTangentX = -denoiserResultLoadVirtualPosition(pixel + ivec2(-1, 0), size, centerVirtualPosition);
+    virtualTangentX += denoiserResultLoadVirtualPosition(pixel + ivec2(1, 0), size, centerVirtualPosition);
+    vec3 virtualTangentY = -denoiserResultLoadVirtualPosition(pixel + ivec2(0, -1), size, centerVirtualPosition);
+    virtualTangentY += denoiserResultLoadVirtualPosition(pixel + ivec2(0, 1), size, centerVirtualPosition);
     vec3 centerVirtualNormal = denoiserSpatialVirtualNormal(
             virtualTangentX, virtualTangentY, centerGeometry.primaryRay);
     float lightDifferenceScale = DENOISER_SPATIAL_PHI_LUMINANCE;
-    DenoiserSpatialAccumulator accum = denoiserSpatialBeginAccumulation(centerSignal);
-    DenoiserSpatialCurrentAccumulator currentAccum =
-        denoiserSpatialBeginCurrentAccumulation(centerCurrent);
+    DenoiserResultAccumulator accum = denoiserResultBegin(centerSignal);
 
     for (int i = 0; i < 8; ++i) {
         int tapShift = i * 2;
@@ -117,14 +110,15 @@ void main() {
             bitfieldExtract(DENOISER_SPATIAL_GRID_X_BITS, tapShift, 2),
             bitfieldExtract(DENOISER_SPATIAL_GRID_Y_BITS, tapShift, 2)) - 1;
         ivec2 samplePixel = pixel + tapOffset * DENOISER_SPATIAL_STEP;
-        if (!denoiserSpatialInBounds(samplePixel, size)) continue;
+        if (!denoiserResultInBounds(samplePixel, size)) continue;
 
         float kernelWeight = bitfieldExtract(DENOISER_SPATIAL_DIAGONAL_BITS, i, 1) != 0u
             ? 0.44445 : 0.66667;
-#include "/lib/lighting/denoiser/atrous_tap.glsl"
+#include "/lib/lighting/denoiser/result/tap.glsl"
     }
 
-    denoiserSpatialStore(pixel, denoiserSpatialResolve(accum, DENOISER_SPATIAL_STEP), denoiserSpatialResolve(currentAccum, DENOISER_SPATIAL_STEP));
+    denoiserSpatialStore(pixel,
+        denoiserResultResolve(accum, DENOISER_SPATIAL_STEP));
 }
 
-#endif // MAXENT_DENOISER_ATROUS_SMALL_GLSL
+#endif // MAXENT_RESULT_DENOISER_SMALL_GLSL

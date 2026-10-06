@@ -3,6 +3,7 @@
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/constants.glsl"
+#include "/lib/debug/view_ids.glsl"
 #include "/lib/post_processing/tonemap.glsl"
 
 in vec2 texCoord;
@@ -32,6 +33,10 @@ vec3 applyCameraVignette(vec3 hdrColor, vec2 uv) {
 void main() {
     uvec2 xy = uvec2(gl_FragCoord.xy);
     vec4 scene = texture(colortex0, texCoord);
+#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC
+    fragColor = vec4(scene.rgb, 1.0);
+    return;
+#endif
     float marker = texture(colortex8, texCoord).r; // magnitude = linear depth
 
     // --- No overlay at this pixel ---

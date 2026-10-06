@@ -7,6 +7,7 @@ option.SPECULAR_PATH_GUIDING_STRENGTH.comment = 将上一帧最终去噪的 qLi 
 # -- Screen groups --
 screen.RAY_TRACING = 光线追踪
 screen.MATERIAL = 材质
+screen.DIFFUSE_CLOSURE = 漫反射方向响应
 screen.POM = 视差遮蔽映射
 screen.RADIANCE_CACHE = 稀疏辐射率缓存
 screen.MAXENT_DENOISER = MaxEnt 降噪器
@@ -53,6 +54,19 @@ option.EON_ENABLED = EON 粗糙漫反射
 option.EON_ENABLED.comment = 使用能量守恒的 Oren--Nayar 漫反射模型并通过 MaxEnt 积分重建。粗糙表面的角度响应和白炉能量守恒更准确，但会增加着色器开销。
 value.EON_ENABLED.1 = 启用
 value.EON_ENABLED.0 = 关闭（旧模型）
+
+option.DIFFUSE_CLOSURE = 漫反射解码器
+option.DIFFUSE_CLOSURE.comment = 使用同一组滤波后的方向矩重建漫反射。半球模式以几何法线确定支撑域，以纹理法线查询余弦响应；EON 粗糙度修正仍使用现有近似。
+value.DIFFUSE_CLOSURE.0 = 球面 g^-3
+value.DIFFUSE_CLOSURE.1 = 半球 g^-3
+
+option.DIFFUSE_CLOSURE_COMPARE = 解码器分屏对比
+option.DIFFUSE_CLOSURE_COMPARE.comment = 左侧球面，右侧半球，使用完全相同的采样和滤波方向矩。开启后覆盖单独选择的解码器。
+value.DIFFUSE_CLOSURE_COMPARE.0 = 关闭
+value.DIFFUSE_CLOSURE_COMPARE.1 = 开启
+
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT = 对比分界位置
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = 球面与半球的水平分界位置。0 为全屏半球，1 为全屏球面。
 
 option.REFRACTIVE_INDEX = 水折射率
 option.REFRACTIVE_INDEX.comment = 仅用于水的折射率。数值越高，折射弯曲越强，掠射角反射也越明显。
@@ -122,8 +136,6 @@ option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = RIS 选中方向周围连续�
 # ===========================================================================
 # MaxEnt 共享时域响应
 # ===========================================================================
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = Bures 响应尺度
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = 漫反射与镜面时域累积共用。它控制 Bures 距离平方相对于两侧匹配估计器总方差的缩放；数值越大，相同帧间差异产生的当前帧权重越高，历史拒绝越强。
 
 # ===========================================================================
 # MaxEnt 漫反射时域
@@ -235,20 +247,26 @@ value.DEBUG_VIEW.13 = 【材质】GGX Alpha
 value.DEBUG_VIEW.20 = 【漫反射降噪】提交的原始时域历史
 value.DEBUG_VIEW.21 = 【漫反射降噪】最终归一化绝对一阶矩
 value.DEBUG_VIEW.22 = 【漫反射降噪】Kish N_eff
-value.DEBUG_VIEW.23 = 【漫反射降噪】仅噪声当前权重 VH/(VH+VC)
+value.DEBUG_VIEW.23 = 【漫反射降噪】时域基础更新权重
 value.DEBUG_VIEW.24 = 【漫反射降噪】准备后的MC观测方差
 value.DEBUG_VIEW.25 = 【漫反射降噪】最终滤波MC观测方差
+value.DEBUG_VIEW.26 = 【漫反射降噪】门控滤波后的本帧估计
+value.DEBUG_VIEW.27 = 【漫反射降噪】门控估计器方差 V_G
+value.DEBUG_VIEW.28 = 【漫反射降噪】门控最终当前权重 α
 value.DEBUG_VIEW.30 = 【镜面降噪】RT 实际采样方向
 value.DEBUG_VIEW.31 = 【镜面降噪】当前跟踪命中距离
 value.DEBUG_VIEW.32 = 【镜面降噪】提交的原始时域历史
 value.DEBUG_VIEW.33 = 【镜面降噪】最终虚像法线
 value.DEBUG_VIEW.34 = 【镜面降噪】Kish N_eff
 value.DEBUG_VIEW.35 = 【镜面降噪】最终历史贡献 1-α
-value.DEBUG_VIEW.36 = 【镜面降噪】仅噪声当前权重 VH/(VH+VC)
+value.DEBUG_VIEW.36 = 【镜面降噪】时域基础更新权重
 value.DEBUG_VIEW.37 = 【镜面降噪】准备后的MC观测方差
 value.DEBUG_VIEW.38 = 【镜面降噪】最终滤波MC观测方差
+value.DEBUG_VIEW.39 = 【镜面降噪】门控滤波后的本帧估计
 value.DEBUG_VIEW.40 = 【折射】PSR 解析路径
 value.DEBUG_VIEW.41 = 【折射】虚像端点距离
+value.DEBUG_VIEW.42 = 【镜面降噪】门控估计器方差 V_G
+value.DEBUG_VIEW.43 = 【镜面降噪】门控最终当前权重 α
 value.DEBUG_VIEW.50 = 【路径引导】最终 MaxEnt 方向
 value.DEBUG_VIEW.51 = 【辐射缓存】表面历史采样加首表面光
 value.DEBUG_VIEW.52 = 【辐射缓存】本帧原始辐照度
@@ -258,3 +276,6 @@ value.DEBUG_VIEW.55 = 【辐射缓存】最终滤波辐照度
 value.DEBUG_VIEW.60 = 【运动】实体匹配状态
 value.DEBUG_VIEW.61 = 【运动】实体世界位移
 value.DEBUG_VIEW.62 = 【运动】主表面屏幕速度
+
+option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = 时域响应尺度
+option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = 在连续的方差归一化响应中缩放当前帧与历史的光照平方差；数值越高，对变化响应越快。

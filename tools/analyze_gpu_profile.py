@@ -22,25 +22,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # These are source-module groups, independent of the two signal adapters.
 GROUPS = {
-    'spatial_large': {
-        'passes': [54, 55, 56, 69, 70, 71],
-        'sources': ['lib/lighting/denoiser/atrous_large.glsl',
-                    'lib/lighting/denoiser/atrous_tap.glsl',
-                    'lib/lighting/denoiser/atrous_filter.glsl',
-                    'lib/lighting/denoiser/scratch_io.glsl'],
-        'investigate': 'L1/L2 access locality, common scratch layout, workgroup '
-                       'shape and register live ranges; preserve tap positions '
-                       'and shared signal-domain mathematics.',
-    },
-    'spatial_small': {
+    'gate_nrd': {
         'passes': [51, 52, 53, 66, 67, 68],
-        'sources': ['lib/lighting/denoiser/atrous_small.glsl',
-                    'lib/lighting/denoiser/atrous_tap.glsl',
-                    'lib/lighting/denoiser/atrous_filter.glsl',
-                    'lib/math/denoiser_uncertainty.glsl'],
-        'investigate': 'Common per-tap instruction work, repeated scalar sums '
-                       'and center invariants; retain separate uncertainty '
-                       'statistics for the two estimators.',
+        'sources': ['lib/lighting/denoiser/gate/large.glsl',
+                    'lib/lighting/denoiser/gate/tap.glsl',
+                    'lib/lighting/denoiser/gate/filter.glsl',
+                    'lib/lighting/denoiser/gate/constants.glsl',
+                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
+        'investigate': 'NRD g_Special8 gate locality at 1/1/2 radii and '
+                       'register live ranges; retain the gate observation-'
+                       'variance rejection model.',
+    },
+    'result_large': {
+        'passes': [58, 59, 60, 73, 74, 75],
+        'sources': ['lib/lighting/denoiser/result/large.glsl',
+                    'lib/lighting/denoiser/result/tap.glsl',
+                    'lib/lighting/denoiser/result/filter.glsl',
+                    'lib/lighting/denoiser/result/constants.glsl',
+                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
+        'investigate': 'Result-filter locality and register live ranges while '
+                       'preserving estimator-variance propagation.',
+    },
+    'result_small': {
+        'passes': [55, 56, 57, 70, 71, 72],
+        'sources': ['lib/lighting/denoiser/result/small.glsl',
+                    'lib/lighting/denoiser/result/tap.glsl',
+                    'lib/lighting/denoiser/result/filter.glsl',
+                    'lib/lighting/denoiser/result/constants.glsl',
+                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
+        'investigate': '3x3 result-filter tap work and result-only correlation '
+                       'propagation.',
     },
     'variance_prepare': {
         'passes': [50, 65],

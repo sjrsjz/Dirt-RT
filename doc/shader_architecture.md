@@ -108,10 +108,10 @@ python -B tools/benchmark_transport.py --baseline-ref 75023be947703564b2867678ab
 | `post/denoiser/reflection/reprojection.glsl` | 反射原始及滤波历史的共同足迹重投影和分支合并 |
 | `lib/lighting/denoiser/light_difference.glsl` | 光场距离端点预计算；空间循环复用中心状态 |
 | `lib/lighting/denoiser/signal.glsl` | 通用 16 字节信号 ABI、完整检查与只供封闭空间链使用的有效性快捷判据 |
-| `lib/lighting/denoiser/atrous_filter.glsl` | 统一 tap 权重与 sigma 传播；按 proposal/current 职责保留不同的累加字段 |
-| `lib/lighting/denoiser/atrous_tap.glsl` | 两种采样排布共用的邻居校验、权重与仍有消费者的估计量更新 |
-| `lib/lighting/denoiser/atrous_policy.glsl` | 共用的输出生命周期：末级保留提案输入和权重，移除无消费者的提案累计与图像写入 |
-| `lib/lighting/denoiser/scratch_io.glsl` | 两张辉光图像中的独立当前帧 A/B 存取，以及防止次正规数丢失的可逆位传输 |
+| `lib/lighting/denoiser/result/` | 漫反射/反射统一的六级结果降噪器；独立拥有累加器、tap、大小核调度和结果链相关系数 |
+| `lib/lighting/denoiser/gate/` | 漫反射/反射统一的 NRD `g_Special8` 1/1/2 门控降噪器；独立拥有观测方差拒绝、门控方差传播和门控相关系数 |
+| `lib/lighting/denoiser/spatial_filter_common.glsl` | 两套滤波器共用的几何、虚拟平面和不含相关策略的加权方差基础操作 |
+| `lib/lighting/denoiser/scratch_io.glsl` | 仅供旧双路审计夹具读取的归档 scratch 接口 |
 | `lib/lighting/denoiser/variance_prepare.glsl` | 输入清理、估计量方差准备与角色字段初始化；从空间链入口清零无消费者字段 |
 | `lib/lighting/denoiser/variance_tile.glsl` | 共用方差瓦片装载、一次方向解码与空间矩重建 |
 | `lib/buffers/radiance_cache/{storage,allocator,sampling}.glsl` | 缓存 ABI/查找、单写者分配、带校验的采样 |

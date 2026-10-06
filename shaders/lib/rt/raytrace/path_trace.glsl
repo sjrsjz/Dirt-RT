@@ -175,7 +175,13 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
         if (!isDarkened && firstHasSunNee) {
             vec3 sunWi, sunLi;
             float lightPdf;
-            if (sampleDirectSun(ro_o, geometryNormal, macroNormal,
+            vec3 sunSamplingNormal = macroNormal;
+            #if EON_ENABLED
+            // Direct and continuation proposals must estimate the same full
+            // geometric-hemisphere incident measure before deferred shading.
+            if (current_type == DIFFUSION) sunSamplingNormal = geometryNormal;
+            #endif
+            if (sampleDirectSun(ro_o, geometryNormal, sunSamplingNormal,
                     lightDir, inside,
                     rtBlueNoise2D(xy, 1u),
                     sunWi, sunLi, lightPdf)) {

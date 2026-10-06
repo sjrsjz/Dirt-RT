@@ -304,10 +304,12 @@ def main():
     with torch.no_grad():
         fitted, train, train_ensemble = run('train', args, config)
         _, holdout, holdout_ensemble = run('holdout', args, config, fitted)
-    paths = ['shaders/lib/lighting/denoiser/atrous_filter.glsl',
+    paths = ['shaders/lib/lighting/denoiser/result/filter.glsl',
+             'shaders/lib/lighting/denoiser/result/constants.glsl',
+             'shaders/lib/lighting/denoiser/spatial_filter_common.glsl',
              'shaders/lib/lighting/denoiser/variance_prepare.glsl',
-             'shaders/lib/lighting/denoiser/atrous_small.glsl',
-             'shaders/lib/lighting/denoiser/atrous_large.glsl',
+             'shaders/lib/lighting/denoiser/result/small.glsl',
+             'shaders/lib/lighting/denoiser/result/large.glsl',
              'tools/calibrate_bures_pass_correlations.py',
              'tools/estimate_maxent_pass_correlations.py']
     result = dict(configuration={**vars(args), 'output': str(args.output)}, shader=config,

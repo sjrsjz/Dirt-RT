@@ -77,7 +77,7 @@ def tests():
     # Exact operator energy on an infinite-support-equivalent periodic plane,
     # for the three regular-grid passes. This audits the trial constants; it
     # is not an adaptive Bures-weight calibration.
-    constants = (ROOT/'shaders/lib/lighting/denoiser/internal_constants.glsl').read_text(encoding='utf-8')
+    constants = (ROOT/'shaders/lib/lighting/denoiser/result/constants.glsl').read_text(encoding='utf-8')
     h = np.zeros((65, 65))
     h[32, 32] = 1.
     v = 1.
@@ -92,18 +92,26 @@ def tests():
         exact = float(np.sum(h*h))
         plane.append(dict(step=step, predicted=v, exact=exact, ratio=v/exact))
     # Contract checks on production call sites, not a second standalone formula.
-    spatial = (ROOT/'shaders/lib/lighting/denoiser/atrous_filter.glsl').read_text()
+    result_filter = (ROOT/'shaders/lib/lighting/denoiser/result/filter.glsl').read_text()
+    gate_filter = (ROOT/'shaders/lib/lighting/denoiser/gate/filter.glsl').read_text()
     response = (ROOT/'shaders/lib/lighting/denoiser/temporal_response.glsl').read_text()
-    assert 'denoiserResolveEstimatorSigma' in spatial
-    assert 'clamp(centerEffectiveSamples' not in spatial
+    assert 'denoiserResolveEstimatorSigma' in result_filter
+    assert 'denoiserResolveEstimatorSigma' in gate_filter
+    assert 'MAXENT_RESULT_CORRELATION' in result_filter
+    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' not in result_filter
+    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' in gate_filter
+    assert 'MAXENT_RESULT_CORRELATION' not in gate_filter
+    assert 'clamp(centerEffectiveSamples' not in result_filter
     assert '/ max(effectiveSamples' not in response
     for domain in ('diffuse', 'reflection'):
         source = (ROOT/f'shaders/post/denoiser/{domain}/resolve.glsl').read_text()
         assert 'denoiserScratchLoadEffectiveSamples' not in source
-    for pattern in ('small', 'large'):
-        source = (ROOT/f'shaders/lib/lighting/denoiser/atrous_{pattern}.glsl').read_text()
-        assert 'RejectionConfidenceForStep' not in source
-        assert 'AccumulateEffectiveSamples' not in source
+    for filter_name, patterns in (('result', ('small', 'large')),
+                                  ('gate', ('large',))):
+        for pattern in patterns:
+            source = (ROOT/f'shaders/lib/lighting/denoiser/{filter_name}/{pattern}.glsl').read_text()
+            assert 'RejectionConfidenceForStep' not in source
+            assert 'AccumulateEffectiveSamples' not in source
     # The obsolete sampling-PDF dominant-direction weight had a zero runtime
     # coefficient, yet still consumed one oct32 pixel lane and 1,936 bytes of
     # variance-preparation LDS. Keep the RGBA32UI ABI while reserving z as zero.

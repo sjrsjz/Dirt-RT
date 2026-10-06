@@ -5,6 +5,7 @@
 # -- Screen groups --
 screen.RAY_TRACING = Ray Tracing
 screen.MATERIAL = Material
+screen.DIFFUSE_CLOSURE = Diffuse Directional Response
 screen.POM = Parallax Occlusion Mapping
 screen.RADIANCE_CACHE = Sparse Radiance Cache
 screen.MAXENT_DENOISER = MaxEnt Denoiser
@@ -54,6 +55,19 @@ option.EON_ENABLED = EON Rough Diffuse
 option.EON_ENABLED.comment = Uses the energy-preserving Oren--Nayar diffuse model with MaxEnt integration. This improves rough-surface response and white-furnace energy conservation at a higher shader cost.
 value.EON_ENABLED.1 = Enabled
 value.EON_ENABLED.0 = Disabled (Legacy)
+
+option.DIFFUSE_CLOSURE = Diffuse Decoder
+option.DIFFUSE_CLOSURE.comment = Reconstructs diffuse lighting from the same filtered directional moments. Hemisphere uses the geometric normal for support and the mapped normal for the cosine query. The EON roughness correction retains its existing approximation.
+value.DIFFUSE_CLOSURE.0 = Sphere g^-3
+value.DIFFUSE_CLOSURE.1 = Hemisphere g^-3
+
+option.DIFFUSE_CLOSURE_COMPARE = Compare Diffuse Decoders
+option.DIFFUSE_CLOSURE_COMPARE.comment = Left: sphere. Right: hemisphere. Both use identical sampled and filtered moments; this overrides the selected decoder while enabled.
+value.DIFFUSE_CLOSURE_COMPARE.0 = Off
+value.DIFFUSE_CLOSURE_COMPARE.1 = On
+
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT = Comparison Split
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = Horizontal position of the sphere/hemisphere boundary. 0 shows only hemisphere; 1 shows only sphere.
 
 option.REFRACTIVE_INDEX = Water IOR
 option.REFRACTIVE_INDEX.comment = Index of refraction used only by water. Higher values bend transmitted rays more strongly and increase grazing reflection.
@@ -123,8 +137,6 @@ option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = Concentration of the continuou
 # ===========================================================================
 # Shared MaxEnt Temporal Response
 # ===========================================================================
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = Bures Response Scale
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = Shared by diffuse and specular temporal accumulation. It scales squared Bures distance relative to the matching combined estimator variance. Higher values give the current frame more weight for the same difference and reject history more aggressively.
 
 # ===========================================================================
 # MaxEnt Diffuse Temporal
@@ -236,20 +248,26 @@ value.DEBUG_VIEW.13 = [Material] GGX Alpha
 value.DEBUG_VIEW.20 = [Diffuse Denoiser] Committed Raw Temporal History
 value.DEBUG_VIEW.21 = [Diffuse Denoiser] Final Normalized Absolute First Moment
 value.DEBUG_VIEW.22 = [Diffuse Denoiser] Kish N_eff
-value.DEBUG_VIEW.23 = [Diffuse Denoiser] Noise-Only Current Weight VH/(VH+VC)
+value.DEBUG_VIEW.23 = [Diffuse Denoiser] Baseline Temporal Update Weight
 value.DEBUG_VIEW.24 = [Diffuse Denoiser] Prepared MC Observation Variance
 value.DEBUG_VIEW.25 = [Diffuse Denoiser] Final Filtered MC Observation Variance
+value.DEBUG_VIEW.26 = [Diffuse Denoiser] Gate-Filtered Current Estimate
+value.DEBUG_VIEW.27 = [Diffuse Denoiser] Gate Estimator Variance V_G
+value.DEBUG_VIEW.28 = [Diffuse Denoiser] Gate Resolved Current Weight Alpha
 value.DEBUG_VIEW.30 = [Specular Denoiser] Actual RT Sample Direction
 value.DEBUG_VIEW.31 = [Specular Denoiser] Current Tracking Hit Distance
 value.DEBUG_VIEW.32 = [Specular Denoiser] Committed Raw Temporal History
 value.DEBUG_VIEW.33 = [Specular Denoiser] Final Virtual-Image Normal
 value.DEBUG_VIEW.34 = [Specular Denoiser] Kish N_eff
 value.DEBUG_VIEW.35 = [Specular Denoiser] Resolved History Contribution 1-alpha
-value.DEBUG_VIEW.36 = [Specular Denoiser] Noise-Only Current Weight VH/(VH+VC)
+value.DEBUG_VIEW.36 = [Specular Denoiser] Baseline Temporal Update Weight
 value.DEBUG_VIEW.37 = [Specular Denoiser] Prepared MC Observation Variance
 value.DEBUG_VIEW.38 = [Specular Denoiser] Final Filtered MC Observation Variance
+value.DEBUG_VIEW.39 = [Specular Denoiser] Gate-Filtered Current Estimate
 value.DEBUG_VIEW.40 = [Refraction] PSR Resolve Route
 value.DEBUG_VIEW.41 = [Refraction] Virtual Endpoint Distance
+value.DEBUG_VIEW.42 = [Specular Denoiser] Gate Estimator Variance V_G
+value.DEBUG_VIEW.43 = [Specular Denoiser] Gate Resolved Current Weight Alpha
 value.DEBUG_VIEW.50 = [Path Guide] Final MaxEnt Direction
 value.DEBUG_VIEW.51 = [Radiance Cache] Surface History Sample + Surface Light
 value.DEBUG_VIEW.52 = [Radiance Cache] Current Raw Irradiance
@@ -259,3 +277,6 @@ value.DEBUG_VIEW.55 = [Radiance Cache] Final Filtered Irradiance
 value.DEBUG_VIEW.60 = [Motion] Entity Match Status
 value.DEBUG_VIEW.61 = [Motion] Entity World Displacement
 value.DEBUG_VIEW.62 = [Motion] Primary-Surface Screen Velocity
+
+option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = Temporal Response Scale
+option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = Scales squared current/history light difference in the continuous variance-normalized response. Higher values react faster to changes.

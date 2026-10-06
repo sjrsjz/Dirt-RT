@@ -192,13 +192,24 @@ vec3 sampleDiffuseWithGuide(vec3 geometryNormal, vec3 shadingNormal,
     if (useGuide) {
         next_rd = sample_maxent_guiding(guide.axis, guide.kappa, xi);
     } else {
+        #if EON_ENABLED
+        // Incident Li/p moments cover the complete geometric hemisphere.
+        // The shading normal belongs to the later BRDF query, not this measure.
+        next_rd = SampleUniformHemisphere(geometryNormal, xi);
+        #else
         next_rd = SampleUniformHemisphere(shadingNormal, xi);
+        #endif
     }
 
     float NoL = max(0.0, dot(shadingNormal, next_rd));
     float geometryNoL = dot(geometryNormal, next_rd);
     // 如果采样到了几何半球下方，直接裁切
-    if (NoL <= 0.0 || geometryNoL <= 0.0) {
+    #if EON_ENABLED
+    bool outsideSupport = geometryNoL <= 0.0;
+    #else
+    bool outsideSupport = NoL <= 0.0 || geometryNoL <= 0.0;
+    #endif
+    if (outsideSupport) {
         guideWeight = 0.0;
         return vec3(0.0);
     }

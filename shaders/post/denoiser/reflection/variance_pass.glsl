@@ -1,7 +1,7 @@
-// Purpose: prepare reflection Monte Carlo observation variance and the independent-current branch for A-Trous.
+// Purpose: estimate reflection V_mc and seed the independent-current gate.
 // Dispatch: 16x16.
-// Reads: colortex4 temporal proposal moments, colortex6 Raw RT independent-current signal, compact primary geometry.
-// Writes: colortex3 geometry/center N_eff, colorimg5 prepared proposal, shared scratch plane A.
+// Reads: colortex4 temporal moments, colortex6 hit distance, compact primary geometry.
+// Writes: colortex3 geometry, colorimg5 Raw RT with observation sigma.
 // Persistent side effects: prepared specular Monte Carlo-variance diagnostic only.
 // Invalid representation: negative standardDeviation in signal metadata and negative geometry distance.
 
@@ -16,7 +16,6 @@ uniform usampler2D colortex6;
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/lighting/maxent.glsl"
-#include "/lib/lighting/denoiser/scratch_io.glsl"
 #include "/lib/lighting/denoiser/variance_prepare.glsl"
 
 uvec4 denoiserVarianceLoadPrimaryGeometryWords(ivec2 pixel) { return readPrimaryGeometryWords(uvec2(pixel)); }
@@ -35,7 +34,48 @@ DenoiserVarianceGeometry denoiserVarianceLoadGeometry(ivec2 pixel) {
     return geometry;
 }
 
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+DenoiserVarianceSource denoiserVarianceLoadCurrentSource(ivec2 pixel) {
+    uvec4 words = texelFetch(colortex6, pixel, 0);
+    SpecularMaxEnt currentSignal = unpackSpecularMaxEnt(words.xyz);
+    DenoiserVarianceSource source;
+    source.maxEntY = currentSignal.maxEntY;
+    source.CoCg = currentSignal.CoCg;
+    source.rootMeanY2 = abs(currentSignal.maxEntY.w);
+    source.historyEffectiveSamples = 1.0;
+    source.hitDistance = max(unpackHalf2x16(words.w).x, 0.0);
+    return source;
+}
+#endif
+
 DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel) {
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+    MaxEntSpecularHistory history = readMaxEntSpecularHistory(uvec2(pixel));
+    DenoiserVarianceSource source;
+    source.maxEntY = history.signal.maxEntY;
+    source.CoCg = history.signal.CoCg;
+    source.rootMeanY2 = history.rootMeanY2;
+    source.historyEffectiveSamples = history.historyEffectiveSamples;
+    DenoiserVarianceSource current = denoiserVarianceLoadCurrentSource(pixel);
+    source.hitDistance = current.hitDistance;
+    bool historyValid = statisticsValidEffectiveSampleCount(
+            source.historyEffectiveSamples)
+        && denoiserVarianceMomentsValid(source.maxEntY, source.rootMeanY2);
+    if (!historyValid) return current;
+    // Add the independent current observation to the reprojected temporal
+    // estimator. With beta=1/(1+N_eff), the Kish update below is exactly
+    // N_eff' = N_eff + 1, so the moments and their finite-sample correction
+    // describe the same estimator.
+    float proposalAlpha = statisticsIncrementalCurrentWeight(
+        source.historyEffectiveSamples);
+    source.maxEntY = mix(source.maxEntY, current.maxEntY, proposalAlpha);
+    source.CoCg = mix(source.CoCg, current.CoCg, proposalAlpha);
+    source.rootMeanY2 = sqrt(mix(
+        source.rootMeanY2 * source.rootMeanY2,
+        current.rootMeanY2 * current.rootMeanY2, proposalAlpha));
+    source.historyEffectiveSamples = statisticsKishUpdateEffectiveSampleCount(
+        source.historyEffectiveSamples, proposalAlpha);
+#else
     uvec4 words = texelFetch(colortex4, pixel, 0);
     SpecularMaxEnt signal = unpackSpecularMaxEnt(words.xyz);
     DenoiserVarianceSource source;
@@ -44,34 +84,22 @@ DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel) {
     vec2 rootMeanY2EffectiveSamples = unpackHalf2x16(words.w);
     source.rootMeanY2 = rootMeanY2EffectiveSamples.x;
     source.historyEffectiveSamples = rootMeanY2EffectiveSamples.y;
-    source.hitDistance = max(unpackHalf2x16(texelFetch(colortex6, pixel, 0).w).x, 0.0);
+    source.hitDistance = max(unpackHalf2x16(
+        texelFetch(colortex6, pixel, 0).w).x, 0.0);
+#endif
     return source;
 }
 
-DenoiserVarianceSource denoiserVarianceLoadIndependentCurrentSource(ivec2 pixel) {
-    uvec4 words = texelFetch(colortex6, pixel, 0);
-    SpecularMaxEnt current = unpackSpecularMaxEnt(words.xyz);
-    DenoiserVarianceSource source;
-    source.maxEntY = current.maxEntY;
-    source.CoCg = current.CoCg;
-    source.rootMeanY2 = abs(current.maxEntY.w);
-    source.historyEffectiveSamples = 1.0;
-    source.hitDistance = max(unpackHalf2x16(words.w).x, 0.0);
-    return source;
-}
-
-void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal, DenoiserMaxEntSignal independentCurrent,
+void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal,
         uvec4 primaryGeometryWords, DenoiserVarianceGeometry geometry, float effectiveSamples) {
     imageStore(colorimg3, pixel, denoiserVariancePackSpatialGeometry(primaryGeometryWords, geometry, effectiveSamples));
     imageStore(colorimg5, pixel, denoiserPackMaxEntSignal(signal));
-    denoiserScratchStoreA(pixel, denoiserPackMaxEntSignal(independentCurrent));
 }
 
 void denoiserVarianceStoreInvalid(ivec2 pixel) {
     uvec4 invalidSignal = denoiserInvalidMaxEntSignalWords();
     imageStore(colorimg3, pixel, uvec4(floatBitsToUint(-1.0), 0u, 0u, 0u));
     imageStore(colorimg5, pixel, invalidSignal);
-    denoiserScratchStoreA(pixel, invalidSignal);
     denoiserVarianceDebugWrite(pixel, -1.0);
 }
 

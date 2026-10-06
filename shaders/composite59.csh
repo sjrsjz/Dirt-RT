@@ -1,1 +1,5 @@
-#include "/post/denoiser/reflection/input.glsl"
+#version 430 core
+#define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY
+#define MAXENT_RESULT_WRITE_ALTERNATE
+#define MAXENT_RESULT_STEP 16
+#include "/post/denoiser/diffuse/result_pass.glsl"
