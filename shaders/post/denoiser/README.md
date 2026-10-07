@@ -33,10 +33,17 @@ sufficiently weighted known donor exists does preparation pool raw moments
 and Kish counts as a warmup proxy. This avoids counting different pixels'
 mean lighting as temporal noise once temporal variances are available.
 The reconstructed `V_mc` is attached to an independent Raw RT gate estimator. A
-three-stage NRD `g_Special8` chain filters that estimator. The three radii are
-12.6/12.6/25.2 pixels (the REBLUR 1/1/2 distribution, half the former radii).
-Each pixel, frame and stage hashes its own rotation angle to break up coherent
-snapped-texel patterns at geometry edges. Its full MaxEnt light
+four-pass separable chain filters that estimator: H1/V1/H4/V4,
+with nine taps per pass and weights `[1,3,6,9,10,9,6,3,1]/48`. This is the
+convolution of two four-tap boxes and one three-tap box, evaluated directly
+as nine taps. The first pair visits adjacent pixels; the second pair samples
+the filtered patches at stride 4. Each of the four stride phases carries
+exactly one quarter of the dense kernel's weight. Without rejection the
+composite kernel decreases monotonically from its center, covers 41x41 pixels,
+and has RMS radius 10.376 pixels. The earlier H1/V1/H8/V8 Gaussian trial covered
+all pixels but left comb lobes: its stride-phase weight ratio was 3.695 on each
+axis. Dense coverage alone did not establish a smooth kernel.
+Offsets are fixed across pixels and frames. Its full MaxEnt light
 distance supplies the light-rejection numerator. Gate rejection always uses
 the filtered observation scale
 `V_mc,center + V_mc,sample`, equivalent to `N_eff=1`; historical sample count
@@ -62,16 +69,16 @@ The encoder stores linear moment state `(E[R u], E[R], sqrt(E[R²]), N_eff)`. Th
 
 | Composite | Domain | Operation | Reads | Writes |
 | --- | --- | --- | --- | --- |
-| 50 | Diffuse | Gate variance preparation | reprojected temporal moments, current Raw RT and geometry | `c3` geometry, `c4` Raw RT + temporally estimated `V_mc` |
-| 51-53 | Diffuse | Gate NRD `g_Special8`, radii 12.6/12.6/25.2 | `c3`, alternating `c4/c5` | opposite `c4/c5`; gate current in `c5` |
+| 50 | Diffuse | Gate variance preparation | reprojected temporal moments, current Raw RT and geometry | `c3` geometry, `c5` Raw RT + temporally estimated `V_mc` |
+| 51, 52, 53, 53_a | Diffuse | Gate H1/V1/H4/V4, nine taps each | `c3`, alternating `c5/c4` | opposite `c4/c5`; gate current in `c5` |
 | 54 | Diffuse | Gate resolve and temporal commit | `c5`, Raw RT, reprojected raw/filtered histories | raw history, `c4` committed main input |
 | 55-60 | Diffuse | Main A-Trous steps 1/2/4/8/16/32 | `c3`, alternating `c4/c5` | opposite `c4/c5`; final output in `c4` |
 | 61 | Diffuse | Publish | `c4`, committed metadata | final filtered history and denoised guide |
 | 62 | Reflection | Raw input adapter | RT reflection and geometry | `c6` Raw reflection |
 | 63 | Reflection | History reprojection | `c6`, previous histories | `c5` raw reprojection, filtered reprojection scratch |
 | 64 | Reflection | History staging | `c5` and reprojection scratch | reflection N1/N2 staging |
-| 65 | Reflection | Gate variance preparation | staged temporal moments, current `c6` Raw RT and geometry | `c3` geometry, `c5` Raw RT + temporally estimated `V_mc` |
-| 66-68 | Reflection | Gate NRD `g_Special8`, radii 12.6/12.6/25.2 | `c3`, alternating `c5/c4` | opposite `c5/c4`; gate current in `c4` |
+| 65 | Reflection | Gate variance preparation | staged temporal moments, current `c6` Raw RT and geometry | `c3` geometry, `c4` Raw RT + temporally estimated `V_mc` |
+| 66, 67, 68, 68_a | Reflection | Gate H1/V1/H4/V4, nine taps each | `c3`, alternating `c4/c5` | opposite `c5/c4`; gate current in `c4` |
 | 69 | Reflection | Gate resolve and temporal commit | `c4`, `c6`, staged and filtered histories | raw history, `c5` committed main input |
 | 70-75 | Reflection | Main A-Trous steps 1/2/4/8/16/32 | `c3`, alternating `c5/c4` | opposite `c5/c4`; final output in `c5` |
 | 76 | Reflection | Publish | `c5`, geometry and committed history | final filtered history and public reflection |
@@ -84,12 +91,15 @@ No denoiser pass uses `bloomAtlas` or `bloomBlur`; those images belong to bloom.
 `scratch_io.glsl` remains only for archived dual-stream audit fixtures. `c3` and
 `c6` are reused after diffuse resolve. Image writes must be visible to subsequent
 texture fetches at every pass boundary; neighborhood reads never alias writes.
+The fourth stages use [Iris' alphabetic compute subpasses](https://github.com/IrisShaders/ShaderDoc/blob/master/passes/compute.md), followed by the
+existing gate resolves. `allowConcurrentCompute=false` explicitly preserves
+the required image-write/texture-fetch barrier between dependent dispatches.
 
 The two spatial algorithms are separate. `result/` owns the six-pass
 1/2/4/8/16/32 schedules, result accumulator, estimator-variance rejection and
-its six correlation constants. `gate/` owns the NRD `g_Special8` 1/1/2
-schedule and pixel/frame/stage hash rotations, observation-variance rejection, gate accumulator
-and its three correlation constants. Diffuse
+its six correlation constants. `gate/` owns the fixed H1/V1/H4/V4 schedule,
+observation-variance rejection, gate accumulator and its four correlation
+constants. Diffuse
 and reflection each use thin adapters over both unified implementations. The
 only shared filtering code is `spatial_filter_common.glsl`, which contains
 geometry/virtual-plane mechanics and correlation-free weighted-variance
@@ -119,7 +129,7 @@ require recalibration for the new adaptive weights.
 - Each A-Trous step uses the same configured light sensitivity. Fixed cumulative confidence multipliers and filtered/spatial Neff propagation have been removed.
 - Variance preparation averages known temporal observation variances, each evaluated with its own finite-history correction before pooling. Only neighborhoods without sufficiently weighted known donors use pooled temporal `E[R u]`, `E[R]`, `E[R²]` and Kish `N_eff=W²/sum(w_i²/N_i)`. This warmup proxy can include spatial signal variation and assumes local stationarity; it is not an independent measurement of same-pixel temporal noise.
 - Gate spatial rejection compares neighboring independent-current gate estimates. Its denominator always uses un-divided observation variances, so `N_eff -> infinity` does not reduce gate support.
-- Gate estimator variance uses correlations `(0, 0.01352586, 0.02282708)` for the randomized `g_Special8` 1/1/2 schedule at base radius 12.6. `tools/estimate_gate_pass_correlations.py` expands actual GPU-snapped taps into raw-pixel weights and fits the recursive closure to homogeneous unit-noise variance over 64 frames and 16 centers. A separate 32-frame holdout gives mean prediction ratios `(1, 0.997654, 1.000650)`. Geometry and adaptive light rejection remain outside this structural calibration; it does not establish game-scene covariance or visual stability.
+- Gate estimator variance uses correlations `(0, 0, 0.1059452438, 0.1059452438)`. `tools/estimate_gate_pass_correlations.py` expands the actual GPU H1/V1/H4/V4 taps into raw-pixel weights and solves the recursive closure for homogeneous independent unit noise. The first orthogonal pair has disjoint support; repeated axes overlap at stride 4. The final unit-noise variance is `0.00139756590`, equivalent to 715.53 independent equal-weight samples in this fixture. Actual FP16 GPU propagation matches the scalar reference within 0.06% at every stage. Geometry and adaptive light rejection remain outside this structural calibration; it does not establish game-scene covariance or visual stability.
 - Temporal response compares `C_G` and `H` with `d²` and `V_G+V_H`, then applies `alpha=beta+(1-beta) lambda d²/(V_G+V_H+lambda d²)`. Gate resolve uses this alpha to mix reprojected raw moments with Raw RT, update `E[R²]` and Kish `N_eff`, and construct the main input with `V_mc/N_eff`.
 - Filtered history is updated directly as `H_filtered <- D_final_atrous`. Because the main input is the alpha-committed raw mean, raw and filtered state use the same temporal response weight.
 - Spatial geometry keeps the existing ABI but carries a valid unit count for both gate and main chains. Estimator scaling lives entirely in signal sigma; material boundaries are not a denoiser rejection condition.
@@ -134,11 +144,25 @@ require recalibration for the new adaptive weights.
 - Fixed estimator and pipeline constants live in `internal_constants.glsl`; they are code invariants, not shader-pack options.
 
 The main chain preserves its image formats, spatial weights, and six A-Trous
-steps. The gate adds three 8x8 `g_Special8` dispatches and one resolve dispatch per
+steps. The gate adds four 8x8 separable dispatches and one resolve dispatch per
 domain while reusing `colortex3/4/5` and existing history planes. Buffer-object
 sizes and persistent raw, geometry, and filtered-history layouts remain intact.
 
 ## Numerical audit
+
+Run `python tools/estimate_gate_pass_correlations.py`, then
+`python tools/audit_gate_cross.py` for production-tap expansion, independent
+convolution and unit-noise variance references, monotone impulse shape,
+balanced stride phases, frame invariance, and vertical, diagonal and one-pixel
+geometry discontinuities. Reports stay under `temp/gate_cross_grid_20261006/`.
+The earlier stride-8 trial and its kernel report are preserved there as
+`baseline_shaders/` and `baseline_overlap.json`. With
+`--baseline temp/gate_cross_grid_20261006/baseline_shaders --width 1920 --height 1080`
+the audit also measures paired synthetic gate-chain timings. Four passes use
+36 signal samples. The smaller footprint raises homogeneous estimator noise
+relative to the stride-8 trial, and its overlap constants must be updated
+with the kernel; no performance improvement is claimed.
+
 
 Run `python tools/audit_variance_edges.py --require-zero` for deterministic
 two-surface and small bright-patch counterexamples. The actual GPU stages

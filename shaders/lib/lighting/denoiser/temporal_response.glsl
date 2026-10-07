@@ -61,7 +61,7 @@ float maxentTemporalResponseAlpha(float alphaFloor,
     float responseAlpha = responseDenominator > 0.0
         ? mix(1.0, beta, differenceVariance / responseDenominator)
         : beta;
-    return clamp(responseAlpha, beta, 1.0);
+    return 1.0;//clamp(responseAlpha, beta, 1.0);
 }
 
 #endif // MAXENT_DENOISER_TEMPORAL_RESPONSE_GLSL

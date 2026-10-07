@@ -32,35 +32,32 @@ def architecture(ctx):
     gate_constants = (TREE / 'lib/lighting/denoiser/gate/constants.glsl').read_text(
         encoding='utf8')
     assert 'MAXENT_RESULT_CORRELATION' in result_filter
-    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' not in result_filter
-    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' in gate_filter
+    assert 'MAXENT_GATE_OVERLAP_CORRELATION' not in result_filter
+    assert 'MAXENT_GATE_OVERLAP_CORRELATION' in gate_filter
     assert 'MAXENT_RESULT_CORRELATION' not in gate_filter
     assert not (TREE / 'lib/lighting/denoiser/gate/small.glsl').exists()
-    assert 'DENOISER_GATE_NRD_SPECIAL_8[8]' in gate_kernel
-    assert 'exp(-0.66 * kernelTap.z * kernelTap.z)' in gate_kernel
-    assert 'denoiserGateRotationAngle(pixel)' in gate_kernel
-    assert 'frameIndex * 0x27d4eb2du' in gate_kernel
-    assert 'uint(MAXENT_GATE_STAGE + 1) * 0xc2b2ae35u' in gate_kernel
-    assert 'MAXENT_GATE_BASE_RADIUS_PIXELS = 12.6' in gate_constants
+    assert 'denoiserGateKernelOffset(tap)' in gate_kernel
+    assert 'denoiserGateKernelWeight(tap)' in gate_kernel
+    assert 'MAXENT_GATE_WIDE_STRIDE_PIXELS = 4' in gate_constants
+    assert 'allowConcurrentCompute = false' in (TREE / 'shaders.properties').read_text()
 
     stages = {
-        51: ('gate', 8), 52: ('gate', 8), 53: ('gate', 8),
+        51: ('gate', 8), 52: ('gate', 8), 53: ('gate', 8), '53_a': ('gate', 8),
         55: ('result', 16), 56: ('result', 16), 57: ('result', 16),
         58: ('result', 8), 59: ('result', 8), 60: ('result', 8),
-        66: ('gate', 8), 67: ('gate', 8), 68: ('gate', 8),
+        66: ('gate', 8), 67: ('gate', 8), 68: ('gate', 8), '68_a': ('gate', 8),
         70: ('result', 16), 71: ('result', 16), 72: ('result', 16),
         73: ('result', 8), 74: ('result', 8), 75: ('result', 8),
     }
     expected_gate_config = {
-        51: (0, '1.0'), 52: (1, '1.0'), 53: (2, '2.0'),
-        66: (0, '1.0'), 67: (1, '1.0'), 68: (2, '2.0'),
+        51: 0, 52: 1, 53: 2, '53_a': 3,
+        66: 0, 67: 1, 68: 2, '68_a': 3,
     }
     for stage, (kind, expected_group) in stages.items():
         entry = (TREE / f'composite{stage}.csh').read_text(encoding='utf8')
         if kind == 'gate':
-            expected_stage, expected_radius = expected_gate_config[stage]
+            expected_stage = expected_gate_config[stage]
             assert f'#define MAXENT_GATE_STAGE {expected_stage}' in entry
-            assert f'#define MAXENT_GATE_RADIUS_SCALE {expected_radius}' in entry
         source = audit.gl_source(TREE, f'composite{stage}.csh')
         assert ('DenoiserGateAccumulator' in source) == (kind == 'gate')
         assert ('DenoiserResultAccumulator' in source) == (kind == 'result')
@@ -72,7 +69,7 @@ def architecture(ctx):
             shader.release()
     return {
         'separate_gate_and_result_sources': 'passed',
-        'gate_schedule': 'NRD g_Special8 at radius scales 1/1/2 (8x8)',
+        'gate_schedule': 'H1/V1/H4/V4, nine taps per pass (8x8)',
         'result_schedule': 'small16x3/large8x3',
         'correlation_namespaces_isolated': 'passed',
     }
@@ -126,7 +123,7 @@ def spatial(ctx):
 
 def gate_spatial(ctx):
     shaders = [[ctx.compute_shader(audit.gl_source(TREE, f'composite{s}.csh'))
-                for s in stages] for stages in ((51, 52, 53), (66, 67, 68))]
+                for s in stages] for stages in ((51, 52, 53, '53_a'), (66, 67, 68, '68_a'))]
     rows = []
     try:
         for width, height in ((1, 1), (17, 19), (96, 80)):
@@ -284,11 +281,13 @@ def pipeline(ctx, width, height, debug_view):
     # Gate CoCg.x filters the N=1 observation-variance scale. CoCg.y preserves
     # the unfiltered center V_mc for the subsequent temporal variance mix.
     for domain, gate_keys, main_key, binding, raw_plane, count_half in (
-            ('diffuse', ('composite50.csh/color4', 'composite51.csh/color5',
-                         'composite52.csh/color4', 'composite53.csh/color5'),
+            ('diffuse', ('composite50.csh/color5', 'composite51.csh/color4',
+                         'composite52.csh/color5', 'composite53.csh/color4',
+                         'composite53_a.csh/color5'),
              'composite54.csh/color4', 2, 1, 6),
-            ('reflection', ('composite65.csh/color5', 'composite66.csh/color4',
-                            'composite67.csh/color5', 'composite68.csh/color4'),
+            ('reflection', ('composite65.csh/color4', 'composite66.csh/color5',
+                            'composite67.csh/color4', 'composite68.csh/color5',
+                            'composite68_a.csh/color4'),
              'composite69.csh/color5', 3, 2, 7)):
         gate_halves = [image(key).view('<f2').reshape(-1, 8)
                        for key in gate_keys]

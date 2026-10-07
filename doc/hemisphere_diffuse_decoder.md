@@ -5,6 +5,11 @@
 球面、右侧半球，分界位置由 `DIFFUSE_CLOSURE_COMPARE_SPLIT` 控制。
 两侧读取同一组方向矩，使用相同的 BRDF 和材质；切换不修改矩的布局或滤波。
 
+最初接入同时修改了 EON 第一跳的矩积分域：原版裁掉几何法线或着色法线
+背面的方向，估计 `Hg∩Hs` 上的矩；当前版本估计完整 `Hg` 上的入射矩。
+因此与修改前整个光影包的对比还包含这一积分域变化，不能作为仅更换
+decoder 的消融实验。`Ns=Ng` 时两个积分域和均匀采样方向相同。
+
 `lib/lighting/hemisphere_g4.glsl` 输入单位几何法线 `Ng`、单位查询法线
 `Ns` 和归一化一阶矩 `m=v/omega`，返回单位能量的正余弦响应，未乘
 Lambert 的 `1/pi`。它在两个边界半圆上计算初等函数，不使用 LUT。
@@ -37,6 +42,18 @@ EON 开启时，第一跳均匀提案覆盖完整几何半球，几何半球下�
 混合 PDF。因此 `Li/p` 入射矩不再被当前纹理法线的背半球裁掉，着色法线
 仅在最终查询时施加。关闭 EON 的旧模式仍保留原来的 `Fd/pi` 加权测度。
 
+采样 PDF 由实际提案决定，与所选 decoder 无关。EON 第一跳使用
+`p_mix(u)=(1-alpha)*1_Hg(u)/(2*pi)+alpha*p_sphere(u)`，其中
+`p_sphere(u)=(1-kappa^2)^2/(4*pi*(1-kappa*dot(axis,u))^3)`。
+球面引导落到几何半球外时直接计为零贡献，不重抽；这些零样本仍以一次
+当前观测写入。半球内路径权重为 `1/p_mix`，无需把球面引导 PDF 重新
+归一化到半球。太阳 NEE 和路径命中太阳的 MIS 使用同一个混合密度。
+
+`maxent.glsl` 在极窄引导中以单位向量弦长
+`0.5*dot(axis-u,axis-u)` 求 `1-dot(axis,u)`，并在逆 CDF 采样时保留
+`1-cos(theta)` 来计算正弦。这些数值等价的表达式避免 `kappa≈1` 时方向
+舍入到轴线，以及密度分母的消减误差；引导的理论分布和混合概率保持不变。
+
 EON 合成将已有球面 BRDF 响应乘以半球/球面的余弦响应比。这恢复半球
 余弦项，零粗糙度的 Lambert 情况直接使用上述半球响应；EON 的归一化
 粗糙度修正仍来自球面拟合，不能当作整个粗糙 BRDF 的精确半球卷积。
@@ -49,6 +66,7 @@ EON 合成将已有球面 BRDF 响应乘以半球/球面的余弦响应比。这
 
 ```powershell
 python -B tools/audit_hemisphere_decoder.py
+python -B tools/audit_guiding_pdf.py
 python -B tools/audit_shader_pipeline.py --label hemisphere
 python -B tools/audit_shader_pipeline.py --label hemisphere_compare --entry composite81.fsh -D DIFFUSE_CLOSURE_COMPARE=1
 python -B tools/audit_shader_pipeline.py --label hemisphere_legacy -D EON_ENABLED=0
@@ -74,3 +92,11 @@ RTX 4060 Laptop / NVIDIA 610.62 上，1,273 组输入覆盖 1,046 组内部公�
 均匀入射光的能量 `2*pi` 和一阶矩 `pi*Ng`，误差落在蒙特卡洛统计容差内。
 同一随机样本把着色法线从 `Ng` 改为 80 度倾斜后，入射矩和提案 PDF
 逐样本一致，且着色法线背面、几何法线正面的样本被保留。
+
+独立的 PDF 审计不调用 decoder，直接执行实际第一跳权重、引导采样、
+太阳采样和 MIS 帮助函数。17 组场景共 2,228,224 个样本，覆盖恒定光、
+线性方向光场、几何半球外拒绝、太阳盘跨越地平线、`alpha=0.999` 和
+`kappa=0.999999`；参考来自解析半球矩和独立裁剪太阳盘积分。
+可见性固定为一，不执行游戏随机流、后续路径、钳位或去噪。
+极窄引导对准太阳的失败用例在修正前偏低约 2.02%；修正后偏差约
+`-0.046%`，该用例的一个标准误差为 `0.092%`，已落入统计误差内。

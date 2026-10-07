@@ -1,4 +1,4 @@
-// Shared loop body, included inside the eight-tap spatial loop after bounds
+// Shared loop body, included for the eight non-center 1D taps after bounds
 // rejection and the kernelWeight declaration. Uses the center guide prepared
 // by the schedule; updates the single lighting accumulator.
 // Keep rejection as loop continue: a function with early returns changes the

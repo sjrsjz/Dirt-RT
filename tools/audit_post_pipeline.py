@@ -370,6 +370,15 @@ def exposure(ctx, trees):
     return row
 
 
+def denoiser_entries(tree, first=50, last=76):
+    """Iris dispatch order, including alphabetic compute subpasses."""
+    entries = []
+    for stage in range(first, last + 1):
+        entries.append(f'composite{stage}.csh')
+        entries.extend(path.name for path in sorted(tree.glob(f'composite{stage}_[a-z].csh')))
+    return entries
+
+
 def denoiser_chain(ctx, trees, width, height, timing_stage=None, debug_view=0,
                    signal_half_ulp_tolerance=0, capture_sink=None):
     """Temporal -> preparation -> all six iterations -> persistent commit.
@@ -427,7 +436,6 @@ void main() {
 }
 ''', encoding='utf-8')
     stride = ((width+7)//8)*((height+7)//8)*64
-    stages = list(range(50, 77))
     assert timing_stage in (None, 50, 54, 61, 65, 69, 76)
     captures = []
     trimmed = []
@@ -460,8 +468,8 @@ void main() {
             def __setitem__(self, key, value):
                 capture_sink(tree, key, value)
         capture = {} if capture_sink is None else ForwardCaptures()
-        for stage in stages:
-            entry=f'composite{stage}.csh'
+        for entry in denoiser_entries(tree):
+            stage = int(re.match(r'composite(\d+)', entry)[1])
             source=gl_source(tree,entry, {'DEBUG_VIEW': debug_view})
             shader=ctx.compute_shader(source)
             if 'resolution' in shader: shader['resolution'].value=(float(width),float(height))

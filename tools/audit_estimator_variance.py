@@ -98,8 +98,8 @@ def tests():
     assert 'denoiserResolveEstimatorSigma' in result_filter
     assert 'denoiserResolveEstimatorSigma' in gate_filter
     assert 'MAXENT_RESULT_CORRELATION' in result_filter
-    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' not in result_filter
-    assert 'MAXENT_GATE_POST_OVERLAP_CORRELATION' in gate_filter
+    assert 'MAXENT_GATE_OVERLAP_CORRELATION' not in result_filter
+    assert 'MAXENT_GATE_OVERLAP_CORRELATION' in gate_filter
     assert 'MAXENT_RESULT_CORRELATION' not in gate_filter
     assert 'clamp(centerEffectiveSamples' not in result_filter
     assert '/ max(effectiveSamples' not in response

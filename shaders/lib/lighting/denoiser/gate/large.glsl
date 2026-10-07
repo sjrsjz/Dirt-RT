@@ -1,7 +1,7 @@
 #ifndef MAXENT_GATE_DENOISER_LARGE_GLSL
 #define MAXENT_GATE_DENOISER_LARGE_GLSL
 
-// REBLUR-style gate-filter schedule. Stores are owned by the including compute
+// Four-pass separable gate schedule. Stores are owned by the including compute
 // pass. Both signal domains use an 8x8 workgroup for cooperative virtual-normal
 // reconstruction.
 
@@ -12,30 +12,28 @@
 // xyz is the decoded camera-relative virtual position; w is validity.
 shared vec4 denoiserSpatialLargeTileVirtualPosition[DENOISER_SPATIAL_LARGE_TILE_AREA];
 
-// Exact NRD g_Special8 coordinates. z is the normalized Gaussian radius used
-// by NRD's GetGaussianWeight: exp(-0.66 * z^2).
-const vec3 DENOISER_GATE_NRD_SPECIAL_8[8] = vec3[](
-        vec3(-1.0, 0.0, 1.0),
-        vec3(0.0, 1.0, 1.0),
-        vec3(1.0, 0.0, 1.0),
-        vec3(0.0, -1.0, 1.0),
-        vec3(-0.3535533905932738, 0.3535533905932738, 0.5),
-        vec3(0.3535533905932738, 0.3535533905932738, 0.5),
-        vec3(0.3535533905932738, -0.3535533905932738, 0.5),
-        vec3(-0.3535533905932738, -0.3535533905932738, 0.5));
+// Center plus +/-1..4 box-convolution taps, scaled to unit center weight.
+// Unlike a truncated Gaussian followed by a large stride, these weights
+// partition evenly into four sampling phases. The schedule is fixed;
+// no changing random phase is introduced into the independent-current gate.
+const float DENOISER_GATE_KERNEL_WEIGHT[5] = float[](
+    1.0, 0.9, 0.6, 0.3, 0.1);
 
-float denoiserGateRotationAngle(ivec2 pixel) {
-    // Independent pixel/frame/stage rotations break up coherent snapped-texel
-    // patterns along geometry edges. g_Special8 has fourfold symmetry, so a
-    // uniform angle in [0, 90 degrees) covers every distinct orientation.
-    // Hash integers before conversion to retain phase precision at large frames.
-    uint frameIndex = uint(max(frame_id, 0));
-    uint rotationSeed = uint(pixel.x) * 0x9e3779b9u
-        ^ uint(pixel.y) * 0x85ebca6bu
-        ^ frameIndex * 0x27d4eb2du
-        ^ uint(MAXENT_GATE_STAGE + 1) * 0xc2b2ae35u;
-    float phase = float(whash(rotationSeed) >> 8u) * (1.0 / 16777216.0);
-    return phase * (0.5 * PI);
+ivec2 denoiserGateKernelOffset(int tap) {
+#if MAXENT_GATE_STAGE < 2
+    const int stride = 1;
+#else
+    const int stride = MAXENT_GATE_WIDE_STRIDE_PIXELS;
+#endif
+#if MAXENT_GATE_STAGE == 0 || MAXENT_GATE_STAGE == 2
+    return ivec2(tap * stride, 0);
+#else
+    return ivec2(0, tap * stride);
+#endif
+}
+
+float denoiserGateKernelWeight(int tap) {
+    return DENOISER_GATE_KERNEL_WEIGHT[abs(tap)];
 }
 
 bool denoiserGateLargeInBounds(ivec2 pixel, ivec2 size) {
@@ -130,20 +128,12 @@ bool denoiserGateFilterLarge(ivec2 pixel,
 
     DenoiserGateAccumulator accum = denoiserGateBegin(centerSignal);
 
-    float rotationAngle = denoiserGateRotationAngle(pixel);
-    float cs = cos(rotationAngle);
-    float sn = sin(rotationAngle);
-    float radiusPixels = MAXENT_GATE_BASE_RADIUS_PIXELS
-        * float(MAXENT_GATE_RADIUS_SCALE);
-    mat2 rotation = mat2(cs, -sn, sn, cs) * radiusPixels;
-
-    for (int i = 0; i < 8; ++i) {
-        vec3 kernelTap = DENOISER_GATE_NRD_SPECIAL_8[i];
-        ivec2 samplePixel = pixel
-            + ivec2(round(rotation * kernelTap.xy));
+    for (int tap = -4; tap <= 4; ++tap) {
+        if (tap == 0) continue; // The center was accumulated by denoiserGateBegin.
+        ivec2 samplePixel = pixel + denoiserGateKernelOffset(tap);
         if (!denoiserGateLargeInBounds(samplePixel, size)) continue;
 
-        float kernelWeight = exp(-0.66 * kernelTap.z * kernelTap.z);
+        float kernelWeight = denoiserGateKernelWeight(tap);
 #include "/lib/lighting/denoiser/gate/tap.glsl"
     }
 

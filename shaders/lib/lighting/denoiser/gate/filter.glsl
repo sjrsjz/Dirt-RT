@@ -5,12 +5,15 @@
 #include "/lib/lighting/denoiser/spatial_filter_common.glsl"
 
 #ifndef MAXENT_GATE_STAGE
-#error "MAXENT_GATE_STAGE must be 0, 1, or 2"
+#error "MAXENT_GATE_STAGE must be 0, 1, 2, or 3"
+#endif
+#if MAXENT_GATE_STAGE < 0 || MAXENT_GATE_STAGE > 3
+#error "MAXENT_GATE_STAGE is outside the four-pass gate chain"
 #endif
 
 // Unified diffuse/specular gate filter. CoCg.x is observation sigma for
 // rejection; standardDeviation is the filtered gate estimator uncertainty.
-// Its REBLUR-style 1/1/2 correlation model is isolated from the result
+// Its four-pass separable correlation model is isolated from the result
 // denoiser.
 struct DenoiserGateAccumulator {
     vec4 maxEntY;
@@ -24,15 +27,7 @@ struct DenoiserGateAccumulator {
 };
 
 float denoiserGateCorrelation() {
-#if MAXENT_GATE_STAGE == 0
-    return MAXENT_GATE_PRE_OVERLAP_CORRELATION;
-#elif MAXENT_GATE_STAGE == 1
-    return MAXENT_GATE_BLUR_OVERLAP_CORRELATION;
-#elif MAXENT_GATE_STAGE == 2
-    return MAXENT_GATE_POST_OVERLAP_CORRELATION;
-#else
-#error "MAXENT_GATE_STAGE must be 0, 1, or 2"
-#endif
+    return MAXENT_GATE_OVERLAP_CORRELATION[MAXENT_GATE_STAGE];
 }
 
 DenoiserGateAccumulator denoiserGateBegin(

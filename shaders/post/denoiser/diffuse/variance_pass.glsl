@@ -1,13 +1,19 @@
 // Purpose: estimate diffuse V_mc and seed the independent-current gate.
 // Dispatch: 16x16.
 // Reads: diffuse temporal moments and opaque diffuse geometry.
-// Writes: colortex3 geometry, colorimg4 Raw RT with observation sigma.
+// Writes: colortex3 geometry, colorimg5 gate seed (colorimg4 in ordinary mode).
 // Persistent side effects: prepared diffuse Monte Carlo-variance diagnostic only.
 // Invalid representation: negative standardDeviation in signal metadata and negative geometry distance.
 
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(rgba32ui) uniform writeonly uimage2D colorimg3;
+#ifdef MAXENT_VARIANCE_GATE_PREPARE
+layout(rgba32ui) uniform writeonly uimage2D colorimg5;
+#define DENOISER_VARIANCE_OUTPUT_IMAGE colorimg5
+#else
 layout(rgba32ui) uniform writeonly uimage2D colorimg4;
+#define DENOISER_VARIANCE_OUTPUT_IMAGE colorimg4
+#endif
 
 #define DIFFUSE_BUFFER
 #include "/lib/constants.glsl"
@@ -78,13 +84,13 @@ DenoiserVarianceSource denoiserVarianceLoadSource(ivec2 pixel) {
 void denoiserVarianceStorePrepared(ivec2 pixel, DenoiserMaxEntSignal signal,
         uvec4 primaryGeometryWords, DenoiserVarianceGeometry geometry, float effectiveSamples) {
     imageStore(colorimg3, pixel, denoiserVariancePackSpatialGeometry(primaryGeometryWords, geometry, effectiveSamples));
-    imageStore(colorimg4, pixel, denoiserPackMaxEntSignal(signal));
+    imageStore(DENOISER_VARIANCE_OUTPUT_IMAGE, pixel, denoiserPackMaxEntSignal(signal));
 }
 
 void denoiserVarianceStoreInvalid(ivec2 pixel) {
     uvec4 invalidSignal = denoiserInvalidMaxEntSignalWords();
     imageStore(colorimg3, pixel, uvec4(floatBitsToUint(-1.0), 0u, 0u, 0u));
-    imageStore(colorimg4, pixel, invalidSignal);
+    imageStore(DENOISER_VARIANCE_OUTPUT_IMAGE, pixel, invalidSignal);
     denoiserVarianceDebugWrite(pixel, -1.0);
 }
 

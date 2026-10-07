@@ -1,6 +1,6 @@
 #version 430 core
 
-// Purpose: turn the three-stage independent-current gate estimate into one
+// Purpose: turn the four-stage independent-current gate estimate into one
 // temporal response decision, commit the raw moments, and prepare the single
 // main spatial stream.
 // Reads: colortex5 gate current, reprojected raw history, current RT,

@@ -1,5 +1,5 @@
-// Purpose: one reflection gate-denoiser stage in the REBLUR 1/1/2 chain.
-// Dispatch: 8x8 for all three g_Special8 stages.
+// Purpose: one reflection stage in the four-pass H/V/H/V gate chain.
+// Dispatch: 8x8 for all four separable nine-tap stages.
 // Reads: colortex3 geometry and one colortex4/5 gate signal.
 // Writes: the opposite colortex4/5 gate signal.
 // Persistent side effects: none.
@@ -8,10 +8,6 @@
 #ifndef DENOISER_SPATIAL_PHI_LUMINANCE
 #error "DENOISER_SPATIAL_PHI_LUMINANCE must be configured by the pass"
 #endif
-#ifndef MAXENT_GATE_RADIUS_SCALE
-#error "MAXENT_GATE_RADIUS_SCALE must be configured by the pass"
-#endif
-
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #include "/lib/common.glsl"

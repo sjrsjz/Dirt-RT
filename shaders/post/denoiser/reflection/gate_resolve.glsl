@@ -1,6 +1,6 @@
 #version 430 core
 
-// Purpose: resolve the three-stage independent-current gate, commit reflection
+// Purpose: resolve the four-stage independent-current gate, commit reflection
 // raw temporal moments, and prepare the single main spatial stream.
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(rgba32ui) uniform writeonly uimage2D colorimg5;

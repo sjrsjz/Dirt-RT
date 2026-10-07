@@ -22,14 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # These are source-module groups, independent of the two signal adapters.
 GROUPS = {
-    'gate_nrd': {
-        'passes': [51, 52, 53, 66, 67, 68],
+    'gate_separable': {
+        'passes': [51, 52, 53, '53_a', 66, 67, 68, '68_a'],
         'sources': ['lib/lighting/denoiser/gate/large.glsl',
                     'lib/lighting/denoiser/gate/tap.glsl',
                     'lib/lighting/denoiser/gate/filter.glsl',
                     'lib/lighting/denoiser/gate/constants.glsl',
                     'lib/lighting/denoiser/spatial_filter_common.glsl'],
-        'investigate': 'NRD g_Special8 gate locality at 1/1/2 radii and '
+        'investigate': 'H1/V1/H4/V4 separable gate locality and '
                        'register live ranges; retain the gate observation-'
                        'variance rejection model.',
     },
@@ -156,7 +156,7 @@ def aggregate_evidence(records, metrics, duplicate_of):
             continue
         children = []
         for child in range(index + 1, len(records)):
-            if not re.fullmatch(r'composite\d+', records[child]['Range']):
+            if not re.fullmatch(r'composite\d+(?:_[a-z])?', records[child]['Range']):
                 break
             if child not in duplicate_of:
                 children.append(child)
@@ -198,10 +198,13 @@ def aggregate_evidence(records, metrics, duplicate_of):
 
 
 def source_entries(range_name):
-    if not re.fullmatch(r'composite\d+', range_name):
+    if not re.fullmatch(r'composite\d+(?:_[a-z])?', range_name):
         return []
+    paths = set((ROOT / 'shaders').glob(range_name + '.*'))
+    if '_' not in range_name:
+        paths.update((ROOT / 'shaders').glob(range_name + '_[a-z].csh'))
     return [str(path.relative_to(ROOT)).replace('\\', '/')
-            for path in sorted((ROOT / 'shaders').glob(range_name + '.*'))
+            for path in sorted(paths)
             if path.suffix in {'.csh', '.fsh', '.vsh'}]
 
 

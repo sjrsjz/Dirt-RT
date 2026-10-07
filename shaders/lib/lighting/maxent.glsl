@@ -60,8 +60,11 @@ float maxent_irradiance(vec4 encoded, vec3 n) {
 // Spherical proposal density. Keep the same kappa and normalized axis in
 // this evaluator and sampler; hemisphere rejection is handled by the caller.
 float maxent_guiding_pdf(vec3 wi, vec3 axis, float kappa) {
-    float mu = clamp(dot(axis, wi), -1.0, 1.0);
-    float d = (1.0 - kappa) + kappa * (1.0 - mu);
+    // Unit-vector chord distance equals 2*(1-axis.wi). Direct dot/subtract
+    // quantizes the narrow lobe's denominator when kappa is close to one.
+    vec3 delta = axis - wi;
+    float oneMinusMu = clamp(0.5 * dot(delta, delta), 0.0, 2.0);
+    float d = (1.0 - kappa) + kappa * oneMinusMu;
     float oneMinusK2 = (1.0 - kappa) * (1.0 + kappa);
     float norm = oneMinusK2 * oneMinusK2 / (4.0 * PI);
     return norm / max(d * d * d, 1e-30);
@@ -76,13 +79,20 @@ vec3 sample_maxent_guiding(vec3 axis, float kappa, vec2 xi) {
     float root = sqrt(oneMinusK * oneMinusK + 4.0 * kappa * xi.x);
     // The rationalized form includes kappa=0 and avoids cancellation near
     // isotropy. The other branch preserves the narrow-lobe endpoints.
-    float mu = kappa < 0.1
-        ? (4.0 * xi.x - 2.0 + kappa * (3.0 - kappa * kappa))
-            / (root * (root + oneMinusK2))
-        : (1.0 - oneMinusK2 / root) / kappa;
-    mu = clamp(mu, -1.0, 1.0);
+    float oneMinusMu;
+    float mu;
+    if (kappa < 0.1) {
+        mu = clamp((4.0 * xi.x - 2.0 + kappa * (3.0 - kappa * kappa))
+            / (root * (root + oneMinusK2)), -1.0, 1.0);
+        oneMinusMu = 1.0 - mu;
+    } else {
+        // Keep the small polar displacement before forming mu near one.
+        // Computing the sine from a rounded mu collapses draws onto axis.
+        oneMinusMu = clamp((oneMinusK2 / root - oneMinusK) / kappa, 0.0, 2.0);
+        mu = 1.0 - oneMinusMu;
+    }
     float phi = 2.0 * PI * xi.y;
-    float sine = sqrt(max((1.0 - mu) * (1.0 + mu), 0.0));
+    float sine = sqrt(max(oneMinusMu * (2.0 - oneMinusMu), 0.0));
     return mu * axis + sine * (cos(phi) * T + sin(phi) * B);
 }
 

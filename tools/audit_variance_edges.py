@@ -65,8 +65,10 @@ void main() {
         setup.run((width+15)//16,(height+15)//16)
         ctx.memory_barrier()
         captured={}
-        for stage in range(50,61):
-            shader=ctx.compute_shader(audit.gl_source(tree,f'composite{stage}.csh'))
+        for entry in audit.denoiser_entries(tree,50,60):
+            stage_name=entry.removeprefix('composite').removesuffix('.csh')
+            stage=int(stage_name) if stage_name.isdigit() else stage_name
+            shader=ctx.compute_shader(audit.gl_source(tree,entry))
             shaders.append(shader)
             writes=[]
             for i,texture in textures.items():

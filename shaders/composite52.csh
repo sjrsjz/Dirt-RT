@@ -1,5 +1,5 @@
 #version 430 core
 #define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY
 #define MAXENT_GATE_STAGE 1
-#define MAXENT_GATE_RADIUS_SCALE 1.0
+#define MAXENT_GATE_WRITE_ALTERNATE
 #include "/post/denoiser/diffuse/gate_pass.glsl"
