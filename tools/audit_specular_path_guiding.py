@@ -54,15 +54,28 @@ def audit_mixture_measure(cases: int = 10_000) -> float:
         q = [x / sq for x in q]
         g = [x / sg for x in g]
         beta = rng.random() * 0.75
-        p = [(1.0 - beta) * q[i] + beta * g[i]
+        geometric_hemisphere = 6
+        valid_vndf_directions = range(5)
+        lower_mass = sum(g[geometric_hemisphere:])
+        base_probability = 1.0 - beta + beta * lower_mass
+        p = [base_probability * q[i] + (beta * g[i] if i < geometric_hemisphere else 0.0)
              for i in range(count)]
+        assert abs(sum(p) - 1.0) < 1e-12
         li = [rng.random() * 100.0 for _ in range(count)]
         response = [rng.random() + 1.0e-3 for _ in range(count)]
 
-        recovered_q_li = sum(p[i]
-            * ((response[i] * q[i] * li[i] / p[i]) / response[i])
-            for i in range(count))
-        exact_q_li = sum(q[i] * li[i] for i in range(count))
+        sun_pdf = [rng.random() if i < 3 else 0.0 for i in range(count)]
+        sun_mass = sum(sun_pdf)
+        sun_pdf = [pdf / sun_mass for pdf in sun_pdf]
+        recovered_q_li = 0.0
+        for i in valid_vndf_directions:
+            path_weight = p[i] / (p[i] + sun_pdf[i])
+            light_weight = sun_pdf[i] / (p[i] + sun_pdf[i])
+            recovered_q_li += p[i] * path_weight * (
+                (response[i] * q[i] * li[i] / p[i]) / response[i])
+            if sun_pdf[i] > 0.0:
+                recovered_q_li += sun_pdf[i] * light_weight * q[i] * li[i] / sun_pdf[i]
+        exact_q_li = sum(q[i] * li[i] for i in valid_vndf_directions)
         worst = max(worst, abs(recovered_q_li - exact_q_li)
             / max(abs(exact_q_li), 1.0e-30))
     return worst
@@ -70,7 +83,7 @@ def audit_mixture_measure(cases: int = 10_000) -> float:
 
 def audit_sources() -> None:
     read = lambda p: (ROOT / p).read_text(encoding="utf-8")
-    buffer_source = read("shaders/lib/buffers/specular_buffer.glsl")
+    buffer_source = read("shaders/denoiser/buffers/specular_buffer.glsl")
     transport = expand(ROOT / "shaders/lib/rt/raytrace/transport.glsl")
     bounces = read("shaders/lib/rt/raytrace/bounces.glsl")
     trace = read("shaders/lib/rt/raytrace/path_trace.glsl")
@@ -79,15 +92,17 @@ def audit_sources() -> None:
     rgen = read("shaders/lib/rt/raytrace_rgen.glsl")
     ray4 = read("shaders/ray4.rgen")
     camera_state = read("shaders/lib/rt/camera_state.glsl")
-    temporal = read("shaders/post/denoiser/reflection/temporal.glsl")
+    publish = read("shaders/denoiser/passes/publish.glsl")
 
     assert "addr(SPEC_N_HISTMETA, xy)" in buffer_source
     assert "computeSpecularMaxEntGuide" in transport
     assert "readMaxEntSpecularPreparedSurfaceDenoised" in transport
-    assert "(1.0 - guide.prob) * vndfPdf" in transport
+    assert "1.0 - guide.prob + guide.prob * guide.lowerMass" in transport
+    assert "sampleScreenGuide(guide, geometryNormal, xi, next_rd)" in bounces
+    assert "primaryGuideMixturePdf(guide, pdfNDF, wi)" in bounces
     assert "pdfNDF, qLiResponse" in bounces
     assert "qLiResponse * (pdfNDF / sampledStrategyPdf)" in bounces
-    assert trace.count("specularGuideMixturePdf(") == 1
+    assert "reflectionGuide, pdfNDF, sunWi" in trace
     assert "pdfNDF * misWeight" in trace
     assert "(f/p)*Li" in output and "(q/p)*Li" in output
     assert "reflectionFirstBsdfWeight" not in trace
@@ -95,8 +110,7 @@ def audit_sources() -> None:
     assert "rtPrevViewProjection =" not in rgen
     assert "publishRtCameraState(currentCamera);" in ray4
     assert "rtPrevViewProjection = rtViewProjection" in camera_state
-    assert "false, true, false" in temporal
-    assert "readMaxEntSpecularPreparedSurfaceDenoised(" in temporal
+    assert "reflectBuffer.data[addr(SPEC_N_HISTMETA, p)] = words;" in publish
 
 
 def main() -> None:

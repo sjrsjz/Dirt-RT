@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 import subprocess
 
-from shader_compile import GLSLANG, ROOT, expand
+from shader_compile import ROOT, expand, vulkan_tool
 
 
 STAGES = {'.csh': 'comp', '.fsh': 'frag', '.vsh': 'vert',
@@ -39,7 +39,7 @@ def compile_entry(path, folder, defines):
     target = folder / (path.name + '.glsl')
     target.write_text(version + '\n' + '\n'.join(lines) + '\n', encoding='utf-8')
     binary = folder / (path.name + '.spv')
-    command = [str(GLSLANG), '-V', '-R', '-S', stage,
+    command = [str(vulkan_tool("glslangValidator")), '-V', '-R', '-S', stage,
                '--auto-map-bindings', '--auto-map-locations',
                '-DMC_GL_AMD_gpu_shader_half_float=1',
                '--target-env', 'vulkan1.2']
@@ -48,7 +48,7 @@ def compile_entry(path, folder, defines):
                           capture_output=True, text=True)
     result = {'entry': path.name, 'compiled': proc.returncode == 0}
     if proc.returncode == 0:
-        validation = subprocess.run([str(GLSLANG.with_name('spirv-val.exe')),
+        validation = subprocess.run([str(vulkan_tool("spirv-val")),
                                      '--scalar-block-layout', str(binary)],
                                     capture_output=True, text=True)
         result.update(validated=validation.returncode == 0,
@@ -66,6 +66,11 @@ def main():
     parser.add_argument('-D', '--define', action='append', default=[])
     parser.add_argument('--entry', action='append', help='Entry filename glob; repeatable')
     args = parser.parse_args()
+    try:
+        vulkan_tool("glslangValidator")
+        vulkan_tool("spirv-val")
+    except FileNotFoundError as error:
+        parser.error(str(error))
     # A GLSL reserved word cannot be used for variables, members or functions.
     for path in (ROOT / 'shaders').rglob('*'):
         if path.suffix not in set(STAGES) | {'.glsl'}:

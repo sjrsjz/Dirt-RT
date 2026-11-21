@@ -174,14 +174,8 @@ def cases():
 
 
 def shader_source():
-    composite = (ROOT/'shaders/post/composite_lighting.glsl').read_text(encoding='utf-8-sig')
-    begin = composite.index('vec3 projectDiffuseLighting(')
-    end = composite.index('#include "/post/resolve_refraction.glsl"', begin)
     source = '#version 430 core\n#define MC_GL_NV_gpu_shader5 1\n'
-    source += expand(ROOT/'shaders/lib/lighting/maxent_encode.glsl') + '\n'
-    source += expand(ROOT/'shaders/lib/lighting/eon.glsl') + '\n'
-    source += 'bool useHemisphereDiffuseDecoder() { return true; }\n'
-    source += composite[begin:end]
+    source += expand(ROOT/'shaders/lib/lighting/diffuse_maxent.glsl') + '\n'
     source += r'''
 layout(local_size_x=64) in;
 struct InputState {vec4 moment; vec4 geometric; vec4 shading;};
@@ -207,9 +201,9 @@ void main() {
     outputs[i].scalar=vec4(core,decoded,sphere,valid?1.0:0.0);
     MaxEntEncoding encoded; encoded.maxEntY=moment; encoded.CoCg=vec2(0.0);
     outputs[i].lambert=vec4(projectDiffuseLighting(encoded,ns,ng,-ns,0.0,
-        vec3(.2,.5,.8)),0.0);
+        vec3(.2,.5,.8),true),0.0);
     outputs[i].rough=vec4(projectDiffuseLighting(encoded,ns,ng,-ns,.64,
-        vec3(.2,.5,.8)),0.0);
+        vec3(.2,.5,.8),true),0.0);
 }
 '''
     return source
@@ -217,14 +211,15 @@ void main() {
 
 def sampling_audit(ctx, folder):
     guiding = (ROOT/'shaders/lib/rt/raytrace/guiding.glsl').read_text(encoding='utf-8-sig')
-    begin = guiding.index('vec3 sampleDiffuseWithGuide(')
+    begin = guiding.index('float primaryGuideMixturePdf(')
     end = guiding.index('\n#endif //', begin)
     source = '#version 430 core\n#define MC_GL_NV_gpu_shader5 1\n'
     source += expand(ROOT/'shaders/lib/lighting/maxent.glsl')+'\n'
+    source += expand(ROOT/'shaders/lib/rt/raytrace/types.glsl')+'\n'
     source += '''
-struct GuideInfo {vec3 axis; float kappa; float prob;};
-float strategyRandom;
-float auditGetRandom() {return strategyRandom;}
+vec3 auditDraws;
+int auditDraw;
+float auditGetRandom() {return auditDraws[auditDraw++];}
 #define getRandom auditGetRandom
 '''+guiding[begin:end]+'''
 layout(local_size_x=64) in;
@@ -232,18 +227,21 @@ layout(std430,binding=0) readonly buffer Inputs {vec4 inputs[];};
 layout(std430,binding=1) writeonly buffer Outputs {vec4 outputs[];};
 void main() {
     uint i=gl_GlobalInvocationID.x;
-    vec4 sampleState=inputs[i];
-    strategyRandom=sampleState.z;
-    GuideInfo guide; guide.axis=vec3(.6,0,.8); guide.kappa=.7;
-    guide.prob=sampleState.w;
+    vec4 sampleState=inputs[2u*i];
+    auditDraws=vec3(sampleState.z,inputs[2u*i+1u].xy);
+    GuideInfo guide=emptyGuideInfo();
+    guide.axis=vec3(.6,0,.8); guide.kappa=.7; guide.prob=sampleState.w;
     vec3 ng=vec3(0,0,1), ns=vec3(.984807753,0,.173648178);
-    vec3 directionA,directionB;float weightA,weightB,pdfA,pdfB;
-    sampleDiffuseWithGuide(ng,ng,vec3(0),guide,sampleState.xy,
-        directionA,weightA,pdfA);
-    sampleDiffuseWithGuide(ng,ns,vec3(0),guide,sampleState.xy,
-        directionB,weightB,pdfB);
-    outputs[3u*i]=vec4(directionA,1)*2*PI*weightA;
-    outputs[3u*i+1u]=vec4(directionB,1)*2*PI*weightB;
+    guide.lowerMass=maxent_guiding_lower_mass(guide.kappa,dot(guide.axis,ng));
+    float pdfA, pdfB;
+    auditDraw=0;
+    vec3 directionA=sampleDiffuseWithGuide(ng,ng,guide,sampleState.xy,pdfA);
+    auditDraw=0;
+    vec3 directionB=sampleDiffuseWithGuide(ng,ns,guide,sampleState.xy,pdfB);
+    float weightA=pdfA>0.0 ? 1.0/pdfA : 0.0;
+    float weightB=pdfB>0.0 ? 1.0/pdfB : 0.0;
+    outputs[3u*i]=vec4(directionA,1)*weightA;
+    outputs[3u*i+1u]=vec4(directionB,1)*weightB;
     outputs[3u*i+2u]=vec4(pdfA,pdfB,dot(directionB,ns),weightB);
 }
 '''
@@ -251,8 +249,8 @@ void main() {
     program = ctx.compute_shader(source)
     per_stratum = 32768
     rng = np.random.default_rng(0x48535048)
-    inputs = rng.random((3*per_stratum, 4)).astype('f4')
-    inputs[:, 3] = np.repeat([0, .5, .75], per_stratum)
+    inputs = rng.random((3*per_stratum, 2, 4)).astype('f4')
+    inputs[:, 0, 3] = np.repeat([0, .5, .75], per_stratum)
     input_buffer = ctx.buffer(inputs.tobytes())
     output_buffer = ctx.buffer(reserve=len(inputs)*3*16)
     input_buffer.bind_to_storage_buffer(0)

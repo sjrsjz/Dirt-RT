@@ -8,12 +8,9 @@ screen.MATERIAL = Material
 screen.DIFFUSE_CLOSURE = Diffuse Directional Response
 screen.POM = Parallax Occlusion Mapping
 screen.RADIANCE_CACHE = Sparse Radiance Cache
-screen.MAXENT_DENOISER = MaxEnt Denoiser
-screen.MAXENT_TEMPORAL = Temporal Accumulation
+screen.MAXENT_DENOISER = Moment Denoiser
 screen.MAXENT_DIFFUSE_TEMPORAL = Diffuse Temporal
 screen.MAXENT_SPECULAR_TEMPORAL = Specular Temporal
-screen.MAXENT_VARIANCE = Variance Preparation
-screen.MAXENT_SPATIAL = Spatial Filter
 screen.BLOOM = Bloom
 screen.EXPOSURE_DISPLAY = Exposure & Display
 screen.ADVANCED = Advanced
@@ -22,9 +19,6 @@ screen.DEBUG = Debug
 # ===========================================================================
 # Ray Tracing
 # ===========================================================================
-option.ACCUMULATION_LENGTH = Refraction History Frames
-option.ACCUMULATION_LENGTH.comment = Maximum reprojected history used by the refraction denoiser. MaxEnt reflection history is controlled separately below.
-
 option.RAY_BOUNCES = Ray Bounces
 option.RAY_BOUNCES.comment = Maximum surfaces visited by each camera path. More bounces preserve deep indirect light and transmission at a direct GPU cost.
 
@@ -98,6 +92,11 @@ option.BINARY_SEARCH_STEPS.comment = Binary search refinement iterations after t
 # ===========================================================================
 # Sparse Radiance Cache
 # ===========================================================================
+option.RADIANCE_CACHE_SCREEN_L1 = Screen-space L1
+option.RADIANCE_CACHE_SCREEN_L1.comment = In EON mode, reuse validated diffuse lighting from the previous frame at opaque surfaces seen through reflection. Cache misses use the normal trace and voxel-cache route.
+value.RADIANCE_CACHE_SCREEN_L1.0 = Off
+value.RADIANCE_CACHE_SCREEN_L1.1 = On
+
 option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = New Bricks per Frame
 option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = Limits physical brick allocations per frame. Lower values reduce frame-time spikes; higher values make newly visible geometry converge faster.
 
@@ -135,10 +134,6 @@ option.RADIANCE_CACHE_RIS_GUIDING_KAPPA = Cache RIS Guide Sharpness
 option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = Concentration of the continuous sampling lobe around the RIS-selected direction. Higher values can find compact lights faster but are more sensitive to stale or imprecise directions; lower values are more robust.
 
 # ===========================================================================
-# Shared MaxEnt Temporal Response
-# ===========================================================================
-
-# ===========================================================================
 # MaxEnt Diffuse Temporal
 # ===========================================================================
 option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = Reprojection Depth Scale
@@ -158,30 +153,6 @@ option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = Portion of the GGX lobe 
 
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = Specular Reprojection Radius
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = Specular temporal footprint radius in pixels. Larger values accept wider reflection reprojection motion.
-
-# ===========================================================================
-# MaxEnt Variance Preparation
-# ===========================================================================
-option.MAXENT_VARIANCE_KERNEL_SIGMA = Kernel Sigma
-option.MAXENT_VARIANCE_KERNEL_SIGMA.comment = Shared diffuse/specular Gaussian kernel width for short-history Bures variance pooling. Linear moments are pooled before the g^-3 variance closure is evaluated. Higher values trade edge precision for a more stable estimate.
-
-option.MAXENT_VARIANCE_SPATIAL_ONLY_SAMPLES = Spatial-Only Effective Frames
-option.MAXENT_VARIANCE_SPATIAL_ONLY_SAMPLES.comment = Diffuse and specular variance preparation uses spatially reconstructed temporal-moment MC variance until this Kish effective-frame count is reached.
-
-option.MAXENT_VARIANCE_TRANSITION_SAMPLES = Variance Transition Effective Frames
-option.MAXENT_VARIANCE_TRANSITION_SAMPLES.comment = Additional Kish effective frames over which variance preparation transitions from spatial to temporal MC variance.
-
-# ===========================================================================
-# MaxEnt Spatial Filter
-# ===========================================================================
-option.MAXENT_SPATIAL_PLANE_DISTANCE_TOLERANCE = Plane-distance Tolerance
-option.MAXENT_SPATIAL_PLANE_DISTANCE_TOLERANCE.comment = Relative projected plane-depth tolerance used by MaxEnt virtual-image rejection, refraction, and path-guide spatial tests. Higher values permit more cross-plane filtering.
-
-option.MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY = Diffuse Light-field Sensitivity
-option.MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY.comment = Variance-normalized diffuse Bures rejection strength. Higher values preserve more light-field contrast; lower values smooth more.
-
-option.MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY = Specular Light-field Sensitivity
-option.MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY.comment = Variance-normalized specular Bures rejection strength. Higher values preserve more reflection contrast; lower values smooth more.
 
 # ===========================================================================
 # Bloom
@@ -278,5 +249,12 @@ value.DEBUG_VIEW.60 = [Motion] Entity Match Status
 value.DEBUG_VIEW.61 = [Motion] Entity World Displacement
 value.DEBUG_VIEW.62 = [Motion] Primary-Surface Screen Velocity
 
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = Temporal Response Scale
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = Scales squared current/history light difference in the continuous variance-normalized response. Higher values react faster to changes.
+option.MOMENT_HISTORY_CAP = Raw History Neff Limit
+option.MOMENT_HISTORY_CAP.comment = Effective sample limit used while calculating the raw temporal blend weight.
+option.MOMENT_FAST_RESPONSE = Fast Light Response
+option.MOMENT_FAST_RESPONSE.comment = Compare the filtered current 4x4 probe with aggregated reprojected history.
+option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
+option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
+option.MOMENT_PROBE_RADIUS = Response Probe Radius
+option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
+option.MOMENT_SPECULAR_RESPONSE_CURVE = Specular Response Roughness Curve

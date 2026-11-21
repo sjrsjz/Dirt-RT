@@ -27,10 +27,7 @@ RadianceCache samplePreviousRadianceCache(vec3 worldPos) {
 
 RadianceCacheGuideInfo computeRadianceCacheGuide(vec3 worldPos) {
     RadianceCacheGuideInfo guide;
-    guide.maxent.axis = vec3(0.0, 1.0, 0.0);
-    guide.maxent.kappa = 0.0;
-    guide.maxent.prob = 0.0;
-    guide.maxent.valid = false;
+    guide.maxent = emptyGuideInfo();
     guide.risAxis = vec3(0.0, 1.0, 0.0);
     guide.risKappa = 0.0;
     guide.risProb = 0.0;

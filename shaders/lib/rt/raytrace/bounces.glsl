@@ -8,7 +8,7 @@
 // ===========================================================================
 
 void handleFirstBounce_Reflection(
-    vec3 rd_i, vec3 ro_o, vec3 macroNormal, vec3 geometryNormal,
+    vec3 rd_i, vec3 macroNormal, vec3 geometryNormal,
     inout vec3 microNormal, material surf, float etaRatio,
     GuideInfo guide, vec2 xi,
     out vec3 bsdf_weight, out vec3 next_rd,
@@ -34,9 +34,7 @@ void handleFirstBounce_Reflection(
         return;
     }
 
-    bool useGuide = getRandom() < guide.prob;
-    if (useGuide) {
-        next_rd = sample_maxent_guiding(guide.axis, guide.kappa, xi);
+    if (sampleScreenGuide(guide, geometryNormal, xi, next_rd)) {
         HalfVector sampledHalf = computeHalfVector(wo, next_rd);
         microNormal = sampledHalf.valid ? sampledHalf.H : macroNormal;
     } else {
@@ -44,8 +42,7 @@ void handleFirstBounce_Reflection(
         microNormal = GGXVNDFNormal(macroNormal, wo, surf.R.x, xi);
         next_rd = reflect(rd_i, microNormal);
     }
-    // The MaxEnt proposal is spherical and may select the lower geometric
-    // hemisphere. Rejection is unbiased because the target BRDF is zero there.
+    // The native VNDF can still generate a reflection through the surface.
     if (dot(next_rd, geometryNormal) <= 0.0) {
         bsdf_weight = vec3(0.0);
         return;
@@ -57,8 +54,7 @@ void handleFirstBounce_Reflection(
     if (evaluateSpecularBRDF(wo, wi, macroNormal, surf.Cs, surf.S.x,
             surf.S.y, etaRatio, surf.R.x,
             fSpecTimesNoL_val, pdfNDF, qLiResponse)) {
-        sampledStrategyPdf = specularGuideMixturePdf(
-            guide, pdfNDF, wi);
+        sampledStrategyPdf = primaryGuideMixturePdf(guide, pdfNDF, wi);
         // q remains needed for the mixture/MIS. Cancel f/q analytically;
         // an unguided VNDF draw then has exactly qLiResponse as throughput.
         bsdf_weight = sampledStrategyPdf > 0.0
@@ -69,7 +65,7 @@ void handleFirstBounce_Reflection(
 }
 
 void handleFirstBounce_Diffuse(
-    vec3 rd_i, vec3 ro_o, vec3 macroNormal, vec3 geometryNormal,
+    vec3 rd_i, vec3 macroNormal, vec3 geometryNormal,
     material surf, LobeProbs lobes, GuideInfo guide, vec2 xi,
     out vec3 bsdf_weight, out vec3 next_rd, out float sampledStrategyPdf
 ) {
@@ -80,21 +76,18 @@ void handleFirstBounce_Diffuse(
     // diffuse sample; avoid the guide-buffer lookup and continuation ray.
     if (lobes.P_diff <= 1e-8) return;
 
-    float guideWeight;
-    sampleDiffuseWithGuide(
-        geometryNormal, macroNormal, ro_o, guide, xi, next_rd, guideWeight,
-        sampledStrategyPdf);
+    next_rd = sampleDiffuseWithGuide(geometryNormal, macroNormal,
+        guide, xi, sampledStrategyPdf);
+    if (sampledStrategyPdf <= 0.0) return;
     #if EON_ENABLED
-    // Store a pure incident-radiance estimator in MaxEnt. The complete EON
-    // BRDF, NoL and material albedo are applied after denoising in composite.
-    // guideWeight=(1/2pi)/q, hence 2pi*guideWeight=1/q.
-    bsdf_weight = vec3(2.0 * PI * guideWeight);
+    // Composite applies the complete EON BRDF to the incident moment.
+    bsdf_weight = vec3(1.0 / sampledStrategyPdf);
     #else
     // Legacy path: MaxEnt supplies NoL and albedo in composite, while the
     // Disney Fd/pi factor remains baked into the transported sample.
     float Fd = evaluateDisneyDiffuseFactor(
             -rd_i, next_rd, macroNormal, surf.R.x);
-    bsdf_weight = vec3(2.0 * guideWeight * Fd);
+    bsdf_weight = vec3(Fd / (PI * sampledStrategyPdf));
     #endif
 }
 

@@ -7,26 +7,36 @@
 // MaxEnt Path Guiding
 // ===========================================================================
 
+GuideInfo makeScreenGuide(vec4 moment, float coverage, vec3 geometryNormal,
+        float strengthMultiplier, float probabilityLimit) {
+    float directionalLength = length(moment.xyz);
+    if (!(moment.w > 0.0) || !(directionalLength > 1e-8)
+            || any(isnan(moment)) || any(isinf(moment)))
+        return emptyGuideInfo();
+
+    float rho = directionalLength / max(moment.w, directionalLength);
+    GuideInfo guide;
+    guide.axis = moment.xyz / directionalLength;
+    guide.kappa = min(rho, 0.999);
+    guide.prob = min(strengthMultiplier * rho * coverage, probabilityLimit);
+    guide.lowerMass = maxent_guiding_lower_mass(guide.kappa,
+        dot(guide.axis, geometryNormal));
+    guide.valid = guide.prob > 0.0;
+    return guide;
+}
+
 GuideInfo computeMaxEntGuide(uvec2 pixel, uint currentFrameId,
-        float strengthMultiplier) {
-    GuideInfo g = emptyGuideInfo();
+        vec3 geometryNormal, float strengthMultiplier) {
+    if (strengthMultiplier <= 0.0) return emptyGuideInfo();
 
     vec4 guideY;
     vec2 guideChroma;
-    float guideSigma, validCoverage;
+    float validCoverage;
     if (!readDiffuseDenoisedReprojectionForFrame(pixel, currentFrameId,
-            guideY, guideChroma, guideSigma, validCoverage)) return g;
-    vec3 x = guideY.xyz;
-    float omega = guideY.w;
-    float length_x = max(length(x), 1e-20);
-    omega = max(omega, length_x);
-    g.axis = x / length_x;
-    float rho = clamp(length_x / omega, 0.0, 1.0);
-    g.kappa = maxent_kappa(length_x, omega);
-    g.valid = length_x > 1e-8;
-    g.prob = float(g.valid) * strengthMultiplier * rho
-        * validCoverage;
-    return g;
+            guideY, guideChroma, validCoverage))
+        return emptyGuideInfo();
+    return makeScreenGuide(guideY, validCoverage, geometryNormal,
+        strengthMultiplier, 0.999);
 }
 
 // ray0 owns the current primary surface, the Vulkanite camera, and a barrier
@@ -63,8 +73,6 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
     vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y),
         f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
     SpecularMaxEnt signalSum = emptySpecularMaxEnt();
-    DenoiserEstimatorVarianceAccumulator uncertainty =
-        denoiserBeginEstimatorVariance();
     float sumWeight = 0.0;
     float depthThreshold = MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD
         * max(length(currentSurfacePosition), 1.0);
@@ -82,18 +90,8 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
         uvec4 rawWords = reflectBuffer.data[
             addr(SPEC_N_HISTLIGHT, historyPixel)];
         float historyDistance = uintBitsToFloat(geometryWords.x);
-        vec2 rawMetadata = unpackHalf2x16(rawWords.w);
-        if (!(historyDistance >= 0.0) || isnan(historyDistance)
-                || isinf(historyDistance) || !(rawMetadata.x >= 0.0)
-                || !(rawMetadata.y >= 1.0) || any(isnan(rawMetadata))
-                || any(isinf(rawMetadata)))
-            continue;
-        vec4 rawMoment = vec4(unpackHalf2x16(rawWords.x),
-            unpackHalf2x16(rawWords.y));
-        vec2 rawChroma = unpackHalf2x16(rawWords.z);
-        if (!denoiserTemporalMomentsFinite(
-                rawMoment, rawChroma, rawMetadata.x))
-            continue;
+        if (!(historyDistance > 0.0) || isinf(historyDistance)
+                || !momentValid(momentRead(rawWords))) continue;
 
         vec3 historyNormal;
         uint historyMaterial;
@@ -123,15 +121,12 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
             continue;
 
         SpecularMaxEnt tap;
-        float tapSigma, tapEffectiveSamples;
-        if (!readMaxEntSpecularDenoisedHistory(historyPixel, tap,
-                tapSigma, tapEffectiveSamples))
+        if (!readMaxEntSpecularDenoisedHistory(historyPixel, tap))
             continue;
 
         float w = bilinear[i];
         signalSum.maxEntY += tap.maxEntY * w;
         signalSum.CoCg += tap.CoCg * w;
-        denoiserAccumulateEstimatorVariance(uncertainty, tapSigma, w);
         sumWeight += w;
     }
 
@@ -142,84 +137,64 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
     float inverseWeight = 1.0 / sumWeight;
     signalSum.maxEntY *= inverseWeight;
     signalSum.CoCg *= inverseWeight;
-    float sigma = denoiserResolveEstimatorSigma(uncertainty, 1.0);
     writeMaxEntSpecularPreparedSurfaceDenoised(currentPixel,
-        signalSum, sigma, clamp(sumWeight, 0.0, 1.0));
+        signalSum, sumWeight);
 }
 
-GuideInfo computeSpecularMaxEntGuide(uvec2 pixel,
+GuideInfo computeSpecularMaxEntGuide(uvec2 pixel, vec3 geometryNormal,
         float strengthMultiplier) {
-    GuideInfo g = emptyGuideInfo();
     SpecularMaxEnt signal;
-    float sigma, validCoverage;
+    float validCoverage;
     if (strengthMultiplier <= 0.0
             || !readMaxEntSpecularPreparedSurfaceDenoised(
-                pixel, signal, sigma, validCoverage))
-        return g;
-    vec4 moment = signal.maxEntY;
-    float directionalLength = length(moment.xyz);
-    float totalEnergy = max(moment.w, directionalLength);
-    if (!(totalEnergy > 1e-8) || !(directionalLength > 1e-8)
-            || any(isnan(moment)) || any(isinf(moment)))
-        return g;
-
-    float rho = clamp(directionalLength / totalEnergy, 0.0, 1.0);
-    g.axis = moment.xyz / directionalLength;
-    g.kappa = min(maxent_kappa(directionalLength, totalEnergy),
-        1.0 - 1e-6);
-    g.prob = min(0.75, strengthMultiplier * rho
-        * validCoverage);
-    g.valid = g.prob > 0.0;
-    return g;
+                pixel, signal, validCoverage))
+        return emptyGuideInfo();
+    return makeScreenGuide(signal.maxEntY, validCoverage, geometryNormal,
+        strengthMultiplier, 0.75);
 }
 
-float specularGuideMixturePdf(GuideInfo guide, float vndfPdf,
-        vec3 direction) {
-    float guidePdf = guide.prob > 0.0
-        ? maxent_guiding_pdf(direction, guide.axis, guide.kappa) : 0.0;
-    return (1.0 - guide.prob) * vndfPdf + guide.prob * guidePdf;
+// For a direction in the geometric hemisphere, rejected spherical samples
+// add beta * lowerMass to the probability of the native proposal.
+float primaryGuideMixturePdf(GuideInfo guide, float basePdf, vec3 direction) {
+    if (guide.prob <= 0.0) return basePdf;
+    // Keep the native probability accurate for large guide probabilities.
+    precise float baseProbability = 1.0 - guide.prob + guide.prob * guide.lowerMass;
+    return baseProbability * basePdf
+        + guide.prob * maxent_guiding_pdf(direction, guide.axis, guide.kappa);
 }
 
-// ===========================================================================
-// Diffuse Direction Sampling with MaxEnt MIS
-// ===========================================================================
+// A below-surface guide draw switches to an independent native draw.
+bool sampleScreenGuide(GuideInfo guide, vec3 geometryNormal, inout vec2 xi,
+        out vec3 direction) {
+    direction = geometryNormal;
+    if (guide.prob <= 0.0 || getRandom() >= guide.prob) return false;
+    direction = sample_maxent_guiding(guide.axis, guide.kappa, xi);
+    if (dot(geometryNormal, direction) > 0.0) return true;
+    float u = getRandom();
+    float v = getRandom();
+    xi = vec2(u, v);
+    return false;
+}
 
 vec3 sampleDiffuseWithGuide(vec3 geometryNormal, vec3 shadingNormal,
-    vec3 ro_o, GuideInfo guide, vec2 xi,
-    out vec3 next_rd, out float guideWeight, out float sampledPdf) {
+        GuideInfo guide, vec2 xi, out float sampledPdf) {
+    vec3 direction;
+    if (!sampleScreenGuide(guide, geometryNormal, xi, direction)) {
+#if EON_ENABLED
+        // Incident moments cover the full geometric hemisphere.
+        direction = SampleUniformHemisphere(geometryNormal, xi);
+#else
+        direction = SampleUniformHemisphere(shadingNormal, xi);
+#endif
+    }
+
     sampledPdf = 0.0;
-    bool useGuide = getRandom() < guide.prob;
-    if (useGuide) {
-        next_rd = sample_maxent_guiding(guide.axis, guide.kappa, xi);
-    } else {
-        #if EON_ENABLED
-        // Incident Li/p moments cover the complete geometric hemisphere.
-        // The shading normal belongs to the later BRDF query, not this measure.
-        next_rd = SampleUniformHemisphere(geometryNormal, xi);
-        #else
-        next_rd = SampleUniformHemisphere(shadingNormal, xi);
-        #endif
-    }
-
-    float NoL = max(0.0, dot(shadingNormal, next_rd));
-    float geometryNoL = dot(geometryNormal, next_rd);
-    // 如果采样到了几何半球下方，直接裁切
-    #if EON_ENABLED
-    bool outsideSupport = geometryNoL <= 0.0;
-    #else
-    bool outsideSupport = NoL <= 0.0 || geometryNoL <= 0.0;
-    #endif
-    if (outsideSupport) {
-        guideWeight = 0.0;
-        return vec3(0.0);
-    }
-
-    float pdfUniform = 1.0 / (2.0 * PI);
-    float pdfMaxEnt = guide.prob > 0.0 ? maxent_guiding_pdf(next_rd, guide.axis, guide.kappa) : 0.0;
-    float pdfMix = (1.0 - guide.prob) * pdfUniform + guide.prob * pdfMaxEnt;
-    sampledPdf = pdfMix;
-    guideWeight = (pdfMix > 1e-20) ? (pdfUniform / pdfMix) : 0.0;
-    return vec3(guideWeight);
+    if (dot(geometryNormal, direction) <= 0.0) return direction;
+#if !EON_ENABLED
+    if (dot(shadingNormal, direction) <= 0.0) return direction;
+#endif
+    sampledPdf = primaryGuideMixturePdf(guide, 1.0 / (2.0 * PI), direction);
+    return direction;
 }
 
 #endif // DIRT_RT_LIB_RT_RAYTRACE_GUIDING_GLSL

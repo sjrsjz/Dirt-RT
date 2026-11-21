@@ -53,7 +53,7 @@ RTX 4060 微基准每次 262,144 个调用，8 次重复，共 21 轮，基线/�
 
 引导核差异很小，不能据此断言有稳定的实际收益。上述结果也不能换算成整帧 FPS：遍历、材质纹理、分支分歧、缓存命中及降噪成本均未在该微基准中计时。
 
-原始结果位于 `temp/transport_math/report.json`、`temp/transport_benchmark/`、`temp/pipeline_audit/` 和 `temp/refactor/`。`tools/benchmark_transport.py` 可从指定 git 基线重新构造对照源码。
+运行验证命令后，报告写入项目的 `temp/` 目录。`tools/benchmark_transport.py` 可从指定 Git 基线重建对照源码。
 
 ## 渲染适用范围
 

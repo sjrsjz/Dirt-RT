@@ -12,7 +12,6 @@
 #extension GL_ARB_shader_texture_lod : enable
 #extension GL_EXT_scalar_block_layout : require
 
-#define PREV_DIFFUSE_BUFFER
 
 #include "/lib/rt/payload.glsl"
 #include "/lib/rt/volume_extinction.glsl"
@@ -29,7 +28,7 @@
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/rt/camera_state.glsl"
-#include "/lib/lighting/denoiser/diffuse_reprojection.glsl"
+#include "/denoiser/history/diffuse_reprojection.glsl"
 #include "/lib/buffers/radiance_cache.glsl"
 #include "/lib/pbr/material.glsl"
 #include "/lib/common.glsl"

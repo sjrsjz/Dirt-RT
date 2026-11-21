@@ -20,69 +20,37 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# These are source-module groups, independent of the two signal adapters.
+# Composite ranges for the current shaderpack schedule.
+SPATIAL_FILTER_SOURCES = ['denoiser/passes/spatial_pass.glsl',
+                        'denoiser/core/spatial.glsl',
+                        'denoiser/models/spatial_model.glsl',
+                        'denoiser/models/spatial_diffuse_model.glsl']
 GROUPS = {
-    'gate_separable': {
-        'passes': [51, 52, 53, '53_a', 66, 67, 68, '68_a'],
-        'sources': ['lib/lighting/denoiser/gate/large.glsl',
-                    'lib/lighting/denoiser/gate/tap.glsl',
-                    'lib/lighting/denoiser/gate/filter.glsl',
-                    'lib/lighting/denoiser/gate/constants.glsl',
-                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
-        'investigate': 'H1/V1/H4/V4 separable gate locality and '
-                       'register live ranges; retain the gate observation-'
-                       'variance rejection model.',
+    'moment_guide_prepare': {'passes': [50],
+                             'sources': ['denoiser/passes/prepare.glsl']},
+    'moment_probe_reduce': {'passes': [51, 66],
+                            'sources': ['denoiser/passes/reduce.glsl']},
+    'moment_probe_spatial': {'passes': [*range(52, 57), *range(67, 72)],
+                             'sources': SPATIAL_FILTER_SOURCES},
+    'moment_light_response': {'passes': [57, 73],
+                              'sources': ['denoiser/passes/compare.glsl']},
+    'moment_raw_temporal': {'passes': [58, 74],
+                            'sources': ['denoiser/passes/temporal.glsl']},
+    'moment_spatial_fixed': {'passes': [59, 60, 61, 75, 76, 77],
+                             'sources': SPATIAL_FILTER_SOURCES},
+    'moment_spatial_rotated': {'passes': [62, 63, 64, 78, 79, 80],
+                               'sources': SPATIAL_FILTER_SOURCES},
+    'moment_diffuse_publish': {'passes': [65],
+                               'sources': ['denoiser/passes/publish.glsl']},
+    'moment_specular_reprojection': {
+        'passes': [72],
+        'sources': ['denoiser/passes/reproject_specular.glsl'],
     },
-    'result_large': {
-        'passes': [58, 59, 60, 73, 74, 75],
-        'sources': ['lib/lighting/denoiser/result/large.glsl',
-                    'lib/lighting/denoiser/result/tap.glsl',
-                    'lib/lighting/denoiser/result/filter.glsl',
-                    'lib/lighting/denoiser/result/constants.glsl',
-                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
-        'investigate': 'Result-filter locality and register live ranges while '
-                       'preserving estimator-variance propagation.',
-    },
-    'result_small': {
-        'passes': [55, 56, 57, 70, 71, 72],
-        'sources': ['lib/lighting/denoiser/result/small.glsl',
-                    'lib/lighting/denoiser/result/tap.glsl',
-                    'lib/lighting/denoiser/result/filter.glsl',
-                    'lib/lighting/denoiser/result/constants.glsl',
-                    'lib/lighting/denoiser/spatial_filter_common.glsl'],
-        'investigate': '3x3 result-filter tap work and result-only correlation '
-                       'propagation.',
-    },
-    'variance_prepare': {
-        'passes': [50, 65],
-        'sources': ['lib/lighting/denoiser/variance_prepare.glsl',
-                    'lib/lighting/denoiser/variance_tile.glsl'],
-        'investigate': 'Shared 7x7 moment pooling: producer-side precomputation '
-                       'versus tile storage, instruction count and occupancy.',
-    },
-    'temporal_history_resolve': {
-        'passes': [58, 72],
-        'sources': ['post/denoiser/diffuse/resolve.glsl',
-                    'post/denoiser/reflection/resolve.glsl',
-                    'lib/lighting/denoiser/temporal_response.glsl'],
-        'investigate': 'History and public-output traffic, repeated reads and '
-                       'intermediate stores; maintain history commit order.',
-    },
-    'reflection_reprojection': {
-        'passes': [61],
-        'sources': ['post/denoiser/reflection/temporal.glsl',
-                    'post/denoiser/reflection/reprojection.glsl'],
-        'investigate': 'Reprojection footprint reads, decoding reuse and live '
-                       'history state; preserve temporal validity decisions.',
-    },
-    'staging_and_reprojection_copy': {
-        'passes': [1, 59, 63],
-        'sources': [],
-        'investigate': 'VRAM traffic and staging lifetimes before removing or '
-                       'fusing passes; preserve all cross-pass consumers.',
+    'specular_publish_and_lighting': {
+        'passes': [81],
+        'sources': ['denoiser/passes/publish.glsl', 'post/composite_lighting.glsl'],
     },
     'radiance_cache': {'passes': [3], 'sources': []},
-    'lighting_resolve': {'passes': [81], 'sources': []},
     'overlay': {'passes': [82], 'sources': []},
     'bloom_prepare_and_blur': {'passes': [90, 91, 92, 93], 'sources': []},
     'bloom_reconstruction_and_tonemap': {
@@ -326,7 +294,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path, help='Local exported YAML file')
     parser.add_argument('--output', type=Path,
-                        default=Path('temp/bench1080/profile_review/report.json'))
+                        default=ROOT / 'temp/profile_review/report.json')
     args = parser.parse_args()
     source = args.input.resolve()
     target = args.output.resolve()

@@ -3,6 +3,13 @@
 
 // Surface BSDFs. wo/wi point away from the vertex; PDFs use solid angle.
 
+float balanceHeuristic(float sampledPdf, float competingPdf) {
+    float scale = max(sampledPdf, competingPdf);
+    if (scale <= 0.0) return 0.0;
+    float sampled = sampledPdf / scale;
+    return sampled / (sampled + competingPdf / scale);
+}
+
 float powerHeuristic(float pdfA, float pdfB) {
     float a2 = pdfA * pdfA;
     float b2 = pdfB * pdfB;
@@ -72,7 +79,8 @@ bool evaluateSpecularBRDF(
 
     if (valid) {
         float rough = max(roughness, 1e-4);
-        float D = GGX_D(NoH, rough);
+        vec3 tangent = cross(macroNormal, hv.H);
+        float D = GGX_D(NoH, dot(tangent, tangent), rough);
         float smithV = GGX_smithRoot(NoV, rough);
         float smithL = GGX_smithRoot(NoL, rough);
         vec3 Fh = evaluateSurfaceFresnel(

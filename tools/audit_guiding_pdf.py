@@ -45,16 +45,18 @@ def function(path, signature):
 
 
 source = '#version 430 core\n#define MC_GL_NV_gpu_shader5 1\n'
-source += compiler.expand(PACK/'shaders/lib/lighting/maxent.glsl')
+source += compiler.expand(PACK/'shaders/lib/lighting/maxent.glsl')+'\n'
+source += compiler.expand(PACK/'shaders/lib/rt/raytrace/types.glsl')+'\n'
 source += '''
-struct GuideInfo {vec3 axis; float kappa; float prob;};
-struct LobeProbs {float P_diff;};
 struct material {vec4 R;};
-float strategyRandom;
-float auditRandom() {return strategyRandom;}
+vec3 auditDraws;
+int auditDraw;
+float auditRandom() {return auditDraws[auditDraw++];}
 #define getRandom auditRandom
 '''
-source += function('shaders/lib/rt/raytrace/guiding.glsl', 'vec3 sampleDiffuseWithGuide(')
+for signature in ('float primaryGuideMixturePdf(', 'bool sampleScreenGuide(',
+                  'vec3 sampleDiffuseWithGuide('):
+    source += function('shaders/lib/rt/raytrace/guiding.glsl', signature)+'\n'
 source += function('shaders/lib/rt/raytrace/bounces.glsl', 'void handleFirstBounce_Diffuse(')
 source += '''
 uniform float auditCosRadius;
@@ -66,7 +68,7 @@ float raycast(vec3 o, vec3 d, out vec3 hit, out vec3 next, bool inside, bool sha
 vec4 sampleSkySunDisc(float altitude, vec3 direction, vec3 lightDir) {return vec4(1);}
 vec3 payload_unpackShadow(uvec4 data) {return vec3(1);}
 '''
-for sig in ['float powerHeuristic(', 'float sunSolidAngle(', 'float sunDirectionPdf(']:
+for sig in ['float balanceHeuristic(', 'float sunSolidAngle(', 'float sunDirectionPdf(']:
     source += function('shaders/lib/rt/raytrace/bsdf.glsl',sig).replace('cosD_S','auditCosRadius')
 source += function('shaders/lib/rt/raytrace/lighting.glsl', 'bool sampleDirectSun(').replace('cosD_S','auditCosRadius')
 source += '''
@@ -82,31 +84,31 @@ uniform vec3 auditSunAxis;
 void main() {
     uint i=gl_GlobalInvocationID.x;
     vec4 random=inputs[i].continuation;
-    strategyRandom=random.z;
-    GuideInfo guide; guide.axis=auditAxis; guide.kappa=auditKappa;
-    guide.prob=auditProbability;
+    auditDraws=vec3(random.z,inputs[i].solar.zw);
+    auditDraw=0;
     vec3 ng=vec3(0,0,1), ns=vec3(-.984807753,0,.173648178);
+    GuideInfo guide=emptyGuideInfo();
+    guide.axis=auditAxis; guide.kappa=auditKappa; guide.prob=auditProbability;
+    guide.lowerMass=maxent_guiding_lower_mass(guide.kappa,dot(guide.axis,ng));
     material surf; surf.R=vec4(0);
     LobeProbs lobes; lobes.P_diff=1;
     vec3 throughput,direction; float proposalPdf;
-    handleFirstBounce_Diffuse(-ng,vec3(0),ns,ng,surf,lobes,guide,random.xy,
+    handleFirstBounce_Diffuse(-ng,ns,ng,surf,lobes,guide,random.xy,
         throughput,direction,proposalPdf);
     outputs[i].directionPdf=vec4(direction,proposalPdf);
-    outputs[i].weight=vec4(throughput.r,float(random.z<auditProbability),
-        dot(direction,ns),dot(direction,direction));
+    outputs[i].weight=vec4(throughput.r,guide.lowerMass,
+        dot(direction,ns),float(auditDraw==3));
     float discPdf=sunDirectionPdf(direction,-auditSunAxis);
     outputs[i].continuationSun=discPdf>0 && throughput.r>0
-        ? vec4(direction,1)*throughput.r*powerHeuristic(proposalPdf,discPdf)
+        ? vec4(direction,1)*throughput.r*balanceHeuristic(proposalPdf,discPdf)
         : vec4(0);
     vec3 sunWi,sunLi; float lightPdf;
     outputs[i].lightMoment=vec4(0);
     if (sampleDirectSun(vec3(0),ng,ng,-auditSunAxis,false,inputs[i].solar.xy,
             sunWi,sunLi,lightPdf)) {
-        // Same unconditional mixture evaluated by first-hit NEE in Trace.
-        float q=(1-auditProbability)/(2*PI)
-            +auditProbability*maxent_guiding_pdf(sunWi,auditAxis,auditKappa);
+        float q=primaryGuideMixturePdf(guide,1.0/(2.0*PI),sunWi);
         outputs[i].lightMoment=vec4(sunWi,1)*sunLi.r
-            *powerHeuristic(lightPdf,q)/lightPdf;
+            *balanceHeuristic(lightPdf,q)/lightPdf;
     }
 }
 '''
@@ -153,6 +155,7 @@ scenarios=[
     (.75,.999999,[.6,0,.8],[0,0,1],.2),
     (.999,.998,[.6,0,.8],[0,0,1],.2),
     (.75,.7,[.6,0,-.8],[0,0,1],.2),
+    (.75,.999,[0,0,-1],[0,0,1],.2),
     (.75,.7,[.6,0,.8],[math.sqrt(1-.02**2),0,.02],.2),
     (.75,.7,[.6,0,.8],[math.sqrt(1-.02**2),0,-.02],.2),
     (.75,.95,[.6,0,.8],[.6,0,.8],.00465),
@@ -177,12 +180,27 @@ for index,(alpha,kappa,axis,sun,radius) in enumerate(scenarios):
     assert np.isfinite(actual).all()
     directions=actual[:,0,:3]
     weight=actual[:,1,0]
+    assert np.all(directions[:,2] > 0) and np.all(weight > 0)
+    k=float(np.float32(kappa))
+    beta=float(np.float32(alpha))
+    t=k*axis[2]
+    z=t/math.sqrt((1-k)*(1+k)+t*t)
+    lower_mass=(1-z)**2*(2+z)/4
+    np.testing.assert_allclose(actual[:,1,1],lower_mass,atol=2e-7)
+    d=1-k+0.5*k*np.sum((directions-np.asarray(axis,dtype='f4'))**2,axis=1)
+    sphere_pdf=((1-k)*(1+k))**2/(4*math.pi*d**3)
+    expected_pdf=beta*sphere_pdf+(1-beta+beta*lower_mass)/(2*math.pi)
+    np.testing.assert_allclose(actual[:,0,3],expected_pdf,rtol=2e-5,atol=2e-7)
+    fallback_fraction=float(actual[:,1,3].mean())
+    expected_fallback=beta*lower_mass
+    fallback_se=math.sqrt(expected_fallback*(1-expected_fallback)/n)
+    assert abs(fallback_fraction-expected_fallback) <= 6*fallback_se+1/n
     constant=np.c_[directions,np.ones(n)]*weight[:,None]
     linear=constant*(1+directions@np.array([.4,.3,.2]))[:,None]
     solar=actual[:,2,:]+actual[:,3,:]
     target_solar=cap_moments(sun,float(cosine))
     row={'alpha':alpha,'kappa':kappa,'axis':axis,'sun_axis':sun,'sun_radius':radius,
-         'rejected_fraction':float(np.mean(weight==0)),
+         'fallback_fraction':fallback_fraction, 'expected_fallback_fraction':expected_fallback,
          'accepted_shading_back_fraction':float(np.mean((actual[:,1,2]<0)&(weight>0)))}
     for name,values,target in [('constant',constant,target_constant),
                                 ('linear',linear,target_linear),('solar_mis',solar,target_solar)]:

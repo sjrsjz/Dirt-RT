@@ -18,7 +18,7 @@
 | 微表面 | `lib/pbr/ggx.glsl`、`fresnel.glsl` | GGX、Smith 遮蔽和 Fresnel |
 | 光照表示 | `lib/lighting/maxent.glsl`、`maxent_encode.glsl` | 方向矩、RGB 编码、余弦投影和引导分布 |
 | 反射解码 | `lib/lighting/specular_maxent.glsl`、`specular_cdf/` | 材质调制、响应拟合与独立系数数据 |
-| 缓冲与降噪 | `lib/buffers/`、`lib/lighting/denoiser/`、`post/denoiser/` | 存储 ABI、统计传播、阶段适配器 |
+| 缓冲与降噪 | `lib/buffers/`、`denoiser/` | 通用缓冲 ABI、矩包与历史、统计传播、派发实现 |
 
 `lib/common.glsl` 和 `lib/rt/raytrace/transport.glsl` 保留为聚合入口。后者依赖先包含 `scene.glsl`；各 RT 阶段的资源声明由 raygen 聚合文件提供。纯数学模块不应引入屏幕缓冲或 RT 描述符。
 
@@ -32,12 +32,13 @@
 | ray4，组 2 | 稀疏缓存分配；发布当前相机状态，续追完成前不能提前发布 |
 | ray5，组 3 | 更新驻留体素；读取上一帧过滤后的缓存作为提案与递归光照 |
 | composite3 | 缓存原地时域处理；漫反射重投影由 ray1 准备 |
-| composite50–61（含 53_a） | 漫反射方差准备、四级 H/V 门控、六级 A-Trous、最终历史提交 |
-| composite62–76（含 68_a） | 反射输入、重投影、历史暂存、方差准备、四级 H/V 门控、六级 A-Trous、最终历史提交 |
-| composite81 | 解码漫反射/反射方向矩、解析折射端点、组合光照 |
+| composite50 | 准备漫反射与镜面各自的深度及镜面方向引导 |
+| composite51–65 | 漫反射 4×4 光响应、原始时域、六级空间滤波、最终历史发布 |
+| composite66–81 | 镜面 4×4 光响应、虚像重投影、原始时域、六级空间滤波、最终历史发布 |
+| composite81（绘制） | 解码漫反射和镜面方向矩、解析折射端点、组合光照 |
 | composite82 / 90–93 / 98 / 99 | 覆盖层合成与暗角、辉光金字塔与模糊、色调映射输出、曝光统计 |
 
-RT 的 `rt.groups = 0 1 1 1 2 3` 表达跨组依赖。当前重构保留该顺序：ray0 的准备状态、ray4 的相机发布和 ray5 的缓存可见性具有不同生命周期。降噪共享 `c3..c6` 和 scratch A/B，因此两个降噪域不能直接并行。详见 [降噪阶段表](../shaders/post/denoiser/README.md)。
+RT 的 `rt.groups = 0 1 1 1 2 3` 表达跨组依赖。ray0 的准备状态、ray4 的相机发布和 ray5 的缓存可见性具有不同生命周期。漫反射和镜面依次复用 `colortex4/5` 光照图。[降噪派发与资源](../shaders/denoiser/ARCHITECTURE.md#派发与资源)
 
 主折射由 ray3 的 `TraceRefractionPSR()` 处理。`Trace()` 只服务 ray1/ray2，后续顶点仍可选择反射、漫反射或透射。旧的主射线 fallback 和未使用的第一跳随机折射分支已经移除。
 
@@ -54,33 +55,15 @@ RT 的 `rt.groups = 0 1 1 1 2 3` 表达跨组依赖。当前重构保留该顺�
 | 混合提案 | 选择概率独立于随后采样的微表面法线；PDF 包含所有有权重的方向提案 |
 | 漫反射矩 | EON 模式记录 `Li / p` 的方向能量矩，合成阶段施加 BRDF、余弦和材质颜色；旧 Disney 模式保留 `Fd/pi` 调制 |
 | 反射矩 | 记录 `(q_vndf / p) * Li` 的方向矩；合成查询使用 `F * G2/G1` 响应。不能按漫反射矩直接解码 |
-| 统计 | 滤波的均值保持线性；`sqrt(E[R²])`、估计量标准差和 Kish 有效样本数是不同量 |
+| 统计 | 滤波均值与二阶矩保持线性混合，历史存 `sqrt(E[Y²])` 和 `q = 1/sqrt(Neff)` |
 
 方向矩满足 `length(v) <= omega`，在该线性空间累积和插值。EON 与基础余弦投影复用同一标量响应。系数文件只保存运行时所需常量；实现注释描述输入域、输出意义和数值边界，避免加入未公开稿件身份或推导文本。已有许可证仍保留。
 
 ## 存储边界
 
-屏幕 SSBO 按 8×8 tile 存储 `uvec4`。分配大小和层号由 `shaders.properties`、`lib/buffers/addr.glsl` 及各缓冲模块共同定义。漫反射缓冲现为 N0–N7 八个平面，每个分配像素 128 字节；独立当前帧的两个临时平面迁出后，比原先十个平面的 160 字节减少 32 字节。保留的持久历史平面及其字段布局不变。
+屏幕 SSBO 按 8×8 tile 存储 `uvec4`。漫反射有八个平面，镜面有五个平面。原始时域和最终空间结果各存一份光照矩。写入端将 RMS 与 q 放在末尾的 FP16 对，历史签名负责拒绝旧版数据。
 
-`signal.glsl` 的通用信号 ABI 仍为 16 字节 `uvec4`：依次保存方向/亮度矩的两个 FP16 对、`CoCg` 对，以及 `(sigma, virtualDistance)` 对。空间链按估计器职责裁掉无消费者的计算，不改变这个通用布局，也不裁剪时域历史字段：
-
-| 空间流 | 传递的有效统计量 | 固定置零字段 | 消费者 |
-| --- | --- | --- | --- |
-| proposal | `maxEntY`、估计量 sigma、`virtualDistance` | `CoCg` | 邻域权重、虚拟几何与下一级 proposal |
-| independent current | `maxEntY`、`CoCg`、估计量 sigma | `virtualDistance` | 下一级 current 与最终时域 resolve |
-
-两域从方差准备 50/65 就写入这些零值，后续空间级继续保持；proposal 累加器不携带色度，current 累加器不携带虚拟距离。末级 56/71 只发布 current。resolve 的公开距离仍由既有几何与历史契约重建，不依赖 current scratch 中已清零的距离字段。这里减少的是算术与活跃数据，并未再次缩小每条信号的存储字节数。
-
-降噪的 `scratch_io.glsl` 复用已有 RGBA32F 辉光图像：A 对应 `bloomAtlas`，B 对应 `bloomBlur`。写入时对每个 uint 加 `0x00800000u` 再作位转换，读回后逆变换。信号字由两个有限 FP16 值组成，这个偏置使传输值保持为有限的规格化 FP32，避免次正规数被清零而丢失原始位。传输期间只允许 `imageStore` 写和 `texelFetch` 读，不能对这些浮点外观的值进行插值、颜色转换或算术。
-
-| 图像使用阶段 | 生命周期与消费者 |
-| --- | --- |
-| composite50–58 | 50 初始化漫反射 scratch A，六级空间滤波交替使用 A/B，58 消费最终 A 并提交历史 |
-| composite65–72 | 65 覆写 A，反射复用同一组图像和空间算法；72 消费最终 A 后，降噪对两张图像的使用结束 |
-| composite90 / 91 | 将 `bloomAtlas` 的有效 LOD 矩形覆写为真实 FP32 辉光数据；区外旧值不能参与有效滤波贡献 |
-| composite92 / 93 / 98 | 横向模糊写 `bloomBlur`，纵向模糊写 `bloomAtlas`，98 按原边界规则读取辉光；不再读取降噪 scratch |
-
-宿主在相邻 pass 之间必须保证图像写入对后续纹理读取可见。上述复用不新增图像分配或复制，但要求两个降噪域及辉光保持该调度顺序。当前实现与 1080p 验证见 [基于 profile 的优化记录](bench1080_optimization.md)。
+漫反射深度存于 `momentDiffuseDepth`。镜面用 `colortex3` 存放主表面深度、GGX 主方向、材质粗糙度及其倒数。空间滤波在 `colortex4/5` 间交替，镜面当前帧原始输入暂存于 `colortex6`。低分辨率探针附带几何代表点、天空遮罩和镜面聚合粗糙度。Iris 在派发间提供 image 与 SSBO 可见性。
 
 RT payload 固定为 16 个 uint。`payload_pack.glsl` 顶部列出完整槽位；0/1 在发射时暂存 ray cone，在 closest-hit 后转为纹理梯度。第 8 槽的低 16 位是 FP16 前段距离，高 16 位现在直接存储整型 flags，避免整数到 FP16 再回整数。所有 RT 入口共用该接口；它不跨帧保存。
 
@@ -88,16 +71,24 @@ RT payload 固定为 16 个 uint。`payload_pack.glsl` 顶部列出完整槽位�
 
 着色器不能使用 `packed` 作为标识符；`audit_shader_pipeline.py` 会在剥离注释后扫描该保留字。
 
+## 反射的屏幕空间 L1
+
+EON 开启时，主反射的第一个不透明命中可查询上一帧的最终漫反射矩。用该命中点的物体运动和上一帧相机做投影，再按历史帧戳、几何法线和深度平面校验双线性采样。有效覆盖不足一半时，回退到常规追踪及体素缓存。[L1 读取](../shaders/denoiser/history/screen_diffuse_cache.glsl)
+
+命中后按当前材质和出射方向重算漫反射散射。缓存已包含太阳直射，直接替代该面的漫反射 NEE 和续追。光影包的 **稀疏辐射率缓存** 菜单提供 **屏幕空间 L1** 开关，默认开启。[路径接入](../shaders/lib/rt/raytrace/path_trace.glsl)
+
 ## 验证入口
 
 ```powershell
 python -B tools/audit_shader_pipeline.py --label current
 python -B tools/audit_shader_pipeline.py --label eon_off -D EON_ENABLED=0
+python -B tools/audit_moment_split.py --background
+python -B tools/audit_screen_diffuse_cache.py --background
 python -B tools/audit_transport_math.py --gpu
 python -B tools/benchmark_transport.py --baseline-ref 75023be947703564b2867678abbc576049a46ad0
 ```
 
-编译器默认取 `E:/VulkanSDK/Bin/glslangValidator.exe`。数值审计需要 NumPy，GPU 算术审计和微基准还需要 ModernGL。产物全部写入 `temp/`。编译脚本模拟 Iris 对选项定义的替换，随后验证 SPIR-V；自动绑定位置只用于静态检查，不证明宿主运行时描述符匹配。
+静态编译需要 Vulkan SDK 的 `glslangValidator` 和 `spirv-val`。工具从 `VULKAN_SDK` 或 `PATH` 查找。数值审计需要 NumPy，GPU 算术审计和微基准还需要 ModernGL。产物全部写入 `temp/`。编译脚本模拟 Iris 对选项定义的替换，随后验证 SPIR-V；自动绑定位置只用于静态检查，不证明宿主运行时描述符匹配。
 
 测试边界与性能证据见 [本轮优化记录](transport_optimization.md)。
 
@@ -105,31 +96,14 @@ python -B tools/benchmark_transport.py --baseline-ref 75023be947703564b2867678ab
 
 | 模块 | 职责 |
 | --- | --- |
-| `post/denoiser/reflection/reprojection.glsl` | 反射原始及滤波历史的共同足迹重投影和分支合并 |
-| `lib/lighting/denoiser/light_difference.glsl` | 光场距离端点预计算；空间循环复用中心状态 |
-| `lib/lighting/denoiser/signal.glsl` | 通用 16 字节信号 ABI、完整检查与只供封闭空间链使用的有效性快捷判据 |
-| `lib/lighting/denoiser/result/` | 漫反射/反射统一的六级结果降噪器；独立拥有累加器、tap、大小核调度和结果链相关系数 |
-| `lib/lighting/denoiser/gate/` | 漫反射/反射统一的 NRD `g_Special8` 1/1/2 门控降噪器；独立拥有观测方差拒绝、门控方差传播和门控相关系数 |
-| `lib/lighting/denoiser/spatial_filter_common.glsl` | 两套滤波器共用的几何、虚拟平面和不含相关策略的加权方差基础操作 |
-| `lib/lighting/denoiser/scratch_io.glsl` | 仅供旧双路审计夹具读取的归档 scratch 接口 |
-| `lib/lighting/denoiser/variance_prepare.glsl` | 输入清理、估计量方差准备与角色字段初始化；从空间链入口清零无消费者字段 |
-| `lib/lighting/denoiser/variance_tile.glsl` | 共用方差瓦片装载、一次方向解码与空间矩重建 |
+| `denoiser/passes/` | 几何准备、4×4 光响应、重投影、原始时域、空间滤波和发布 |
+| `denoiser/core/` | 16 字节矩包、方差模型、时域权重、方向矩聚合和空间滤波 |
+| `denoiser/models/` | 全分辨率漫反射、镜面和探针的冻结权重 |
 | `lib/buffers/radiance_cache/{storage,allocator,sampling}.glsl` | 缓存 ABI/查找、单写者分配、带校验的采样 |
-| `post/resolve_refraction.glsl` | PSR 屏幕、缓存和环境端点解码 |
-| `lib/debug/lighting_views.glsl` | 合成阶段诊断显示 |
-| `lib/buffers/debug_buffer.glsl` | 仅产生当前 `DEBUG_VIEW` 使用的诊断字段；其他字段不保证初始化 |
+| `post/resolve_refraction.glsl` | PSR 屏幕端点复用、当前像素回退和环境解码 |
+| `denoiser/debug/` | 按当前 `DEBUG_VIEW` 生成并显示诊断数据 |
 | `lib/post_processing/gaussian_blur.glsl` | 横纵向共享的对称高斯核；适配器指定轴和图像 |
 | `lib/post_processing/exposure_response.glsl` | 曝光标定、瞳孔模型、适应响应 |
 | `lib/post_processing/tonemap_coefficients.glsl` | 显示映射固定系数，独立于求值代码 |
 
-两类信号共用空间执行规则：小步长为 16×16，大步长为 8×8，均保留虚拟平面重建。粗糙度通过数据参与同一个算法。第 32 步仍用提案确定有效性和权重，但不写提案图像；只有过滤后方差调试视图 25/38 保留末级提案累计。resolve58/72 从 scratch A 读取最终独立当前帧估计量及其有效性。这个规则由共同的消费者关系决定，不按信号域特化。
-
-小核将每轴偏移加一后按每 tap 两位存入整数常量，替代动态索引的偏移/权重数组。八个邻居仍按 `(-1,-1), (0,-1), (1,-1), (-1,0), (1,0), (-1,1), (0,1), (1,1)` 累加，斜向/轴向权重仍为原来的 `0.44445` / `0.66667`，不改为会改变舍入的分数。
-
-空间链的快捷有效性检查只允许用于“方差准备 → 空间交替读写”的封闭链：输入已清理，每级输出再次清理，sigma 只能是有限非负数、-1（无效）或 -2（有效但方差未知）。因此 `denoiserSpatialPreparedSignalWordsValid` 可直接排除 FP16 的 -1 编码，再使用可信解码。两个估计器仍共同参与有效性判断，几何检查仍保留。此判据不能识别任意损坏编码；history、reprojection、resolve 等边界继续使用完整检查。新增空间输入来源必须先建立同样的清理契约，不能直接复用快捷判据。
-
-方差准备将重复方向解码移到共享瓦片装载阶段。自动曝光采用一个 128 线程工作组，仅线程 0 发布 FrameData。原始矩、估计量 sigma、持久历史字段及唯一历史提交点保持不变；调试缓冲只有当前视图消费的字段属于有效输出。
-
-空间小核在步长 1/2/4 分别共享 18×18、20×20、24×24 的 FP32 主射线瓦片，复用投影、归一化和世界旋转结果。所有线程完成协作装载并经过屏障后才能退出。`geometry.glsl` 的统一射线接口由小核提供共享读取实现，大核保留直接重建；不改变两域的采样、统计或持久布局。历史性能变化及验证见[捕获 9 回归分析](bench9_regression_analysis.md)。
-
-最新游戏反馈、联合 profile 分析和验证记录见 [捕获 11 联合复核](bench11_joint_optimization.md)；上一轮独立微基准与存储改动保留在 [1080p 优化记录](bench1080_optimization.md)，此前覆盖表保留在 [所有 pass 的整理与验证](all_pass_optimization.md)。
+六级空间滤波和 4×4 探针的模型、统计传播及缓冲生命周期见[矩降噪器的数学架构](../shaders/denoiser/ARCHITECTURE.md)。自动曝光另由一个 128 线程工作组计算，仅线程 0 发布 FrameData。

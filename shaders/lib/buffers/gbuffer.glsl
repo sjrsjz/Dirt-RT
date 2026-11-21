@@ -71,15 +71,12 @@ vec3 reconstructPrimaryRelativePosition(uvec2 xy, float distance) {
 
 void unpackPrimaryGeometry(uvec4 words, uvec2 xy,
         out vec3 position, out float distance, out vec3 geometryNormal,
-        out float roughness, out int materialID, out float pathRoughness) {
+        out float roughness, out int materialID) {
     distance = uintBitsToFloat(words.w);
     position = distance >= 0.0
         ? reconstructPrimaryRay(xy) * distance : vec3(0.0);
     geometryNormal = decodeNormalU(words.x);
     roughness = unpackHalf2x16(words.y).x;
-    // Active PSR stores its cascaded roughness in REFR_N_META. Retain the
-    // legacy output as primary roughness for old, unscheduled consumers.
-    pathRoughness = roughness;
     materialID = int(words.y >> 16u);
 }
 

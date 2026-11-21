@@ -7,10 +7,9 @@ from pathlib import Path
 import argparse
 import json
 import math
-import subprocess
 
 import numpy as np
-from shader_compile import GLSLANG, expand
+from audit_shader_pipeline import compile_entry
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,42 +115,40 @@ def geometry_tests():
 def source_contracts():
     def read(path):
         return (ROOT/'shaders'/path).read_text(encoding='utf-8')
-    buf = read('lib/buffers/diffuse_buffer.glsl')
+    buf = read('denoiser/buffers/diffuse_buffer.glsl')
     assert 'floatBitsToUint(distance)' in buf
     assert 'surface.x >> 16u' in buf and 'surface.w == primary.w' in buf
-    assert '0x2600u' in buf
     for file in ('lib/rt/raytrace_rgen.glsl', 'lib/rt/raytrace/gbuffer_io.glsl'):
         assert 'writeDiffuseSurfaceInvalid(' in read(file)
-    for file in ('temporal.glsl', 'resolve.glsl'):
-        assert 'readPrimaryGeometryNormal(' not in read('post/denoiser/diffuse/'+file)
-    assert 'return readDiffuseGeometryWords(' in read('post/denoiser/diffuse/variance_pass.glsl')
+    prepare = read('denoiser/passes/prepare.glsl')
+    assert 'addr(DIF_N_SURFACE, pixel)' in prepare and 'primary.w' in prepare
+    temporal = read('denoiser/passes/temporal.glsl')
+    assert 'readDiffuseGeometryNormal(pixel)' in temporal
     for stage in ('rahit', 'rchit'):
         assert 'getEntityTextureBox(quad)' in read('lib/rt/raytrace_'+stage+'.glsl')
     assert 'vec4 entityAtlas = atlas;' in read('lib/rt/raytrace/scene.glsl')
     assert 'rtEntitySafeLod(baseTextureSize, atlas)' in read('lib/rt/mipmap.glsl')
     psr = read('post/composite_lighting.glsl')
-    assert 'sampleDiffuse(samplePixel)' not in psr
-    assert 'uv * vec2(resolution_global) - 0.5' not in psr
+    resolve = read('post/resolve_refraction.glsl')
+    assert 'uv * vec2(resolution_global);' in resolve
+    assert 'readDiffuseFiltered(uvec2(tap))' in resolve
+    assert 'MaxEntEncoding incident = currentDiffuse;' in resolve
+    assert 'projectDiffuseLighting(incident,' in resolve
+    assert 'loadRadianceCacheHistWorld' not in resolve
+    assert 'resolvePSRRefraction(psr, diffuse, reusedScreen)' in psr
     assert ': reusedScreen ? vec3(0.0, 1.0, 0.0)' in psr
     assert 'bufferObject.2 = 128 true 1.1 1.1' in read('shaders.properties')
 
 
 def compile_routes():
     folder = ROOT/'temp/entity_refraction_validate'
-    folder.mkdir(parents=True, exist_ok=True)
-    compiler = str(GLSLANG)
-    source = expand(ROOT/'shaders/post/composite_lighting.glsl')
-    lines = source.splitlines()
-    version = lines.pop(next(i for i, s in enumerate(lines) if s.lstrip().startswith('#version')))
+    entry = ROOT/'shaders/composite81.fsh'
     for view in (0, 40, 41):
-        target = folder/f'lighting_{view}.glsl'
-        target.write_text(version+'\n'+'\n'.join(lines)+'\n', encoding='utf-8')
-        proc = subprocess.run([compiler, '-V', '-R', '-S', 'frag',
-            '-DMC_GL_AMD_gpu_shader_half_float=1', '--auto-map-bindings',
-            '--auto-map-locations', f'-DDEBUG_VIEW={view}', '-o',
-            str(target.with_suffix('.spv')), str(target)], capture_output=True, text=True)
-        if proc.returncode:
-            raise RuntimeError(proc.stdout+proc.stderr)
+        variant = folder / str(view)
+        variant.mkdir(parents=True, exist_ok=True)
+        result = compile_entry(entry, variant, [f'DEBUG_VIEW={view}'])
+        if not result.get('validated'):
+            raise RuntimeError((variant / (entry.name + '.log')).read_text(encoding='utf-8'))
     return dict(variants=3, views=[0, 40, 41], scope='SPIR-V compilation, no GPU execution')
 
 

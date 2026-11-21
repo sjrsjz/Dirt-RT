@@ -1,6 +1,6 @@
 #version 430 core
-#define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY
-#define MAXENT_RESULT_SMALL_KERNEL
-#define MAXENT_RESULT_WRITE_ALTERNATE
-#define MAXENT_RESULT_STEP 1
-#include "/post/denoiser/reflection/result_pass.glsl"
+#define MOMENT_SPECULAR 1
+#define MOMENT_PROBE 1
+#define MOMENT_LEVEL 5
+#define MOMENT_READ_4 0
+#include "/denoiser/passes/spatial_pass.glsl"

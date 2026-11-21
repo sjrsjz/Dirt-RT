@@ -62,13 +62,12 @@ vec3 GGXVNDFNormal(vec3 macroNormal, vec3 viewDirection,
     return GGXVNDFNormal(macroNormal, viewDirection, roughness, rand2(pos));
 }
 
-float GGX_D(float costheta, float a) {
+float GGX_D(float costheta, float sinThetaSquared, float a) {
     float NoH = clamp(costheta, 0.0, 1.0);
     float alpha = max(a, 1e-4);
     float a2 = alpha * alpha;
-    // Preserve alpha^2 at NoH=1. Subtracting it from 1 first rounds it
-    // away in FP32 for narrow lobes, spuriously hitting the denominator floor.
-    float b = fma(a2, NoH * NoH, (1.0 - NoH) * (1.0 + NoH));
+    // The half-vector cross product retains small angles in narrow lobes.
+    float b = fma(a2, NoH * NoH, sinThetaSquared);
     return a2 / max(PI * b * b, 1e-20);
 }
 

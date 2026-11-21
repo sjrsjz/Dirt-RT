@@ -57,6 +57,16 @@ float maxent_irradiance(vec4 encoded, vec3 n) {
     return omega * maxent_cosine_response(kappa, mu);
 }
 
+// Probability mass of the spherical proposal below the surface plane.
+float maxent_guiding_lower_mass(float kappa, float axisDotNormal) {
+    float a = (1.0 - kappa) * (1.0 + kappa);
+    float t = kappa * clamp(axisDotNormal, -1.0, 1.0);
+    float d = sqrt(a + t * t);
+    float z = t / d;
+    float oneMinusZ = t > 0.0 ? a / (d * (d + t)) : 1.0 - z;
+    return clamp(0.25 * oneMinusZ * oneMinusZ * (2.0 + z), 0.0, 1.0);
+}
+
 // Spherical proposal density. Keep the same kappa and normalized axis in
 // this evaluator and sampler; hemisphere rejection is handled by the caller.
 float maxent_guiding_pdf(vec3 wi, vec3 axis, float kappa) {
@@ -64,7 +74,8 @@ float maxent_guiding_pdf(vec3 wi, vec3 axis, float kappa) {
     // quantizes the narrow lobe's denominator when kappa is close to one.
     vec3 delta = axis - wi;
     float oneMinusMu = clamp(0.5 * dot(delta, delta), 0.0, 2.0);
-    float d = (1.0 - kappa) + kappa * oneMinusMu;
+    // Preserve the small chord term through compiler reassociation.
+    precise float d = (1.0 - kappa) + kappa * oneMinusMu;
     float oneMinusK2 = (1.0 - kappa) * (1.0 + kappa);
     float norm = oneMinusK2 * oneMinusK2 / (4.0 * PI);
     return norm / max(d * d * d, 1e-30);

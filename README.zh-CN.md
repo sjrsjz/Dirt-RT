@@ -20,7 +20,7 @@ Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite
 - 多次弹射实时路径追踪，计算直接光和间接光。
 - GGX 微表面反射、能量守恒粗糙漫反射、透射、介质吸收和自发光材质。
 - 使用 MaxEnt 方向光照矩进行紧凑的辐射重建与引导采样。
-- 漫反射和镜面共享统一降噪架构，包括时域重投影、方差跟踪和六级 A-Trous 滤波。
+- 漫反射和镜面使用各自的几何引导，经过 4×4 光响应检测、时域矩累积和六级空域滤波。
 - 稀疏辐射率缓存、时域 RIS 以及与路径引导的联合采样。
 - 用于稳定反射和折射历史的屏幕空间重建。
 - LabPBR 材质、视差遮蔽映射、湿润表面、自动曝光、辉光和显示色调映射。
@@ -34,7 +34,7 @@ Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite
 4. 在光影包菜单中启用 Dirt RT。
 5. 使用包含 LabPBR 材质数据的资源包。
 
-游戏内可以调整光影选项。默认值和说明位于 [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl)。
+游戏内可以调整光影选项。通用默认值位于 [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl)。矩降噪器的选项与调试方法见[使用说明](shaders/denoiser/README.md)。
 
 ## 渲染结构
 
@@ -47,7 +47,7 @@ Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite
       ├──────► 稀疏辐射率缓存与路径引导
       │                    │
       ▼                    ▼
-时域重建 ──► 方差准备 ──► A-Trous 滤波
+历史重投影 ──► 快速光响应 ──► 时空矩滤波
       │
       ▼
 光照合成 ──► 辉光 ──► 曝光与色调映射
@@ -62,8 +62,7 @@ Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite
 | 路径引导 | [`shaders/lib/rt/raytrace/guiding.glsl`](shaders/lib/rt/raytrace/guiding.glsl) |
 | MaxEnt 光照表示 | [`shaders/lib/lighting/maxent.glsl`](shaders/lib/lighting/maxent.glsl)、[`maxent_encode.glsl`](shaders/lib/lighting/maxent_encode.glsl) |
 | 镜面方向重建 | [`shaders/lib/lighting/specular_maxent.glsl`](shaders/lib/lighting/specular_maxent.glsl)、[`shaders/lib/lighting/specular_cdf/`](shaders/lib/lighting/specular_cdf/) |
-| 统一降噪器核心 | [`shaders/lib/lighting/denoiser/`](shaders/lib/lighting/denoiser/) |
-| 漫反射与反射降噪 pass | [`shaders/post/denoiser/`](shaders/post/denoiser/) |
+| 矩降噪器 | [源码](shaders/denoiser/)、[数学架构](shaders/denoiser/ARCHITECTURE.md)、[使用说明](shaders/denoiser/README.md) |
 | 稀疏辐射率缓存 | [`shaders/lib/buffers/radiance_cache/`](shaders/lib/buffers/radiance_cache/)、[`shaders/post/temporal_radiance_cache.glsl`](shaders/post/temporal_radiance_cache.glsl) |
 | 缓冲布局与 GPU 数据接口 | [`shaders/lib/buffers/`](shaders/lib/buffers/)、[`shaders/lib/rt/payload_pack.glsl`](shaders/lib/rt/payload_pack.glsl) |
 | 光照合成与折射解析 | [`shaders/post/composite_lighting.glsl`](shaders/post/composite_lighting.glsl)、[`resolve_refraction.glsl`](shaders/post/resolve_refraction.glsl) |

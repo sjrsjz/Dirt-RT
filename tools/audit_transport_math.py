@@ -88,7 +88,9 @@ void main() {
     orthonormalBasis(n,tangent,bitangent);
     vec3 draw=sample_maxent_guiding(n,a.w,d.xy);
     outputs.data[8u*i]=vec4(draw,maxent_guiding_pdf(draw,n,a.w));
-    outputs.data[8u*i+1u]=vec4(tangent,GGX_D(d.z,b.w));
+    float noH=clamp(d.z,0.0,1.0);
+    float sin2H=(1.0-noH)*(1.0+noH);
+    outputs.data[8u*i+1u]=vec4(tangent,GGX_D(noH,sin2H,b.w));
     outputs.data[8u*i+2u]=vec4(bitangent,GGX_G2(dot(n,wo),dot(n,wi),b.w));
     vec3 f,response;float pdf;
     evaluateSpecularBRDF(wo,wi,n,vec3(.04),1.0,0.0,c.w,b.w,f,pdf,response);
@@ -214,6 +216,10 @@ def gpu_audit():
     values[:,0,:3]=n;values[:,0,3]=k
     values[:,1,:3]=hemisphere();values[:,1,3]=alpha
     values[:,2,:3]=hemisphere();values[:,2,3]=eta
+    # The first ray pair has enough tangent displacement to lower the
+    # VNDF density by four even though the FP32 half-vector dot rounds to one.
+    values[0,1]=[0,0,1,1e-4]
+    values[0,2,:3]=[2e-4,0,np.sqrt(1-4e-8)]
     values[:,3,:2]=xi;values[:,3,2]=no_h
     values[:,3,3]=rng.uniform(-1,1,count)
     values[:,4,0]=.04;values[:,4,1]=1;values[:,4,2]=1
@@ -258,8 +264,10 @@ def gpu_audit():
             ('reflection_pdf',out[:,3,3],D/(1+lv)/(4*nv)),
             ('reflection_f',out[:,3,0],F*D/(1+lv+ll)/(4*nv))):
         relative = np.abs(actual-expected)/np.maximum(expected,1e-20)
+        assert relative[0] < 2e-5, (name, relative[0])
         assert np.all(relative < conditioning+1e-4), name
         errors[name+'_relative']=float(relative.max())
+        errors[name+'_narrow_lobe_relative']=float(relative[0])
     p=1-k*k;q=k*v[:,3,3];root=np.sqrt(p+q*q)
     cosine=(root+q)**2/(4*root)
     errors['cosine']=check_close('cosine response',out[:,4,3],cosine)

@@ -20,7 +20,7 @@ Dirt RT is a real-time path-tracing shader pack for Minecraft. Built for Vulkani
 - Multi-bounce real-time path tracing for direct and indirect illumination.
 - GGX microfacet reflection, energy-preserving rough diffuse shading, transmission, volumetric absorption, and emissive materials.
 - MaxEnt directional light moments for compact radiance reconstruction and guided sampling.
-- Unified diffuse and specular denoising with temporal reprojection, variance tracking, and six-stage A-Trous filtering.
+- Diffuse and specular moment denoising with separate geometry, 4×4 light-response probes, and six spatial stages.
 - Sparse radiance cache with temporal RIS and path-guiding integration.
 - Screen-space reconstruction for stable reflection and refraction history.
 - LabPBR materials, parallax occlusion mapping, wet surfaces, automatic exposure, bloom, and display tone mapping.
@@ -34,7 +34,7 @@ Dirt RT is a real-time path-tracing shader pack for Minecraft. Built for Vulkani
 4. Enable Dirt RT in the shader-pack menu.
 5. Use a resource pack containing LabPBR material data.
 
-Shader options are available in game. Their defaults and descriptions live in [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl).
+Shader options are available in game. General defaults live in [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl). See the moment denoiser's [usage guide](shaders/denoiser/README.md) for tuning and diagnostics.
 
 ## Rendering architecture
 
@@ -47,7 +47,7 @@ Primary visibility ──► diffuse / specular / transmission paths
       ├────────► sparse radiance cache and path guiding
       │                              │
       ▼                              ▼
-Temporal reconstruction ──► variance preparation ──► A-Trous filtering
+History reprojection ──► fast light response ──► temporal and spatial moment filtering
       │
       ▼
 Lighting composition ──► bloom ──► exposure and tone mapping
@@ -62,8 +62,7 @@ Lighting composition ──► bloom ──► exposure and tone mapping
 | Path guiding | [`shaders/lib/rt/raytrace/guiding.glsl`](shaders/lib/rt/raytrace/guiding.glsl) |
 | MaxEnt light representation | [`shaders/lib/lighting/maxent.glsl`](shaders/lib/lighting/maxent.glsl), [`maxent_encode.glsl`](shaders/lib/lighting/maxent_encode.glsl) |
 | Specular directional reconstruction | [`shaders/lib/lighting/specular_maxent.glsl`](shaders/lib/lighting/specular_maxent.glsl), [`shaders/lib/lighting/specular_cdf/`](shaders/lib/lighting/specular_cdf/) |
-| Unified denoiser core | [`shaders/lib/lighting/denoiser/`](shaders/lib/lighting/denoiser/) |
-| Diffuse and reflection denoiser passes | [`shaders/post/denoiser/`](shaders/post/denoiser/) |
+| Moment denoiser | [Source](shaders/denoiser/), [mathematical architecture](shaders/denoiser/ARCHITECTURE.md), [usage](shaders/denoiser/README.md) |
 | Sparse radiance cache | [`shaders/lib/buffers/radiance_cache/`](shaders/lib/buffers/radiance_cache/), [`shaders/post/temporal_radiance_cache.glsl`](shaders/post/temporal_radiance_cache.glsl) |
 | Buffer layouts and GPU data interfaces | [`shaders/lib/buffers/`](shaders/lib/buffers/), [`shaders/lib/rt/payload_pack.glsl`](shaders/lib/rt/payload_pack.glsl) |
 | Lighting composition and refraction resolve | [`shaders/post/composite_lighting.glsl`](shaders/post/composite_lighting.glsl), [`resolve_refraction.glsl`](shaders/post/resolve_refraction.glsl) |

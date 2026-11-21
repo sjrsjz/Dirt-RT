@@ -1,6 +1,2 @@
 #version 430 core
-#define DENOISER_SPATIAL_PHI_LUMINANCE MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY
-#define MAXENT_RESULT_SMALL_KERNEL
-#define MAXENT_RESULT_WRITE_ALTERNATE
-#define MAXENT_RESULT_STEP 4
-#include "/post/denoiser/reflection/result_pass.glsl"
+#include "/denoiser/passes/reproject_specular.glsl"

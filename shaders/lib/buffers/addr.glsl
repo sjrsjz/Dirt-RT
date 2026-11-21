@@ -28,13 +28,7 @@ layout(std430, set = 3, binding = 0) buffer GeometryMaterialBuffer {
     uvec4 data[];
 } geomBuffer;
 
-layout(std430, set = 3, binding = 2) buffer DiffuseBuffer {
-    uvec4 data[];  // raw uint storage — no implicit float interpretation
-} diffuseBuffer;
-
-layout(std430, set = 3, binding = 3) buffer ReflectBuffer {
-    uvec4 data[];
-} reflectBuffer;
+#include "/denoiser/buffers/bindings.glsl"
 
 layout(std430, set = 3, binding = 4) buffer RefractBuffer {
     uvec4 data[];

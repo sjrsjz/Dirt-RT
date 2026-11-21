@@ -18,10 +18,6 @@
 //   - 时域历史已随统一 diffuseIlluminationBuffer (binding 2) 流转，无需额外写回
 // ===========================================================================
 
-#define DIFFUSE_BUFFER_MIN2
-#define REFLECT_BUFFER_MIN2
-#define REFRACT_BUFFER_MIN2
-
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/buffers/radiance_cache.glsl"
@@ -29,60 +25,21 @@
 #include "/lib/sky.glsl"
 #include "/lib/lighting/maxent.glsl"
 #include "/lib/lighting/specular_maxent.glsl"
-#if EON_ENABLED
-#include "/lib/lighting/eon.glsl"
-#endif
+#include "/lib/lighting/diffuse_maxent.glsl"
 
 in vec2 texCoord;
 
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 fragColor;
 
-#include "/lib/debug/lighting_views.glsl"
-
-bool useHemisphereDiffuseDecoder() {
-    #if DIFFUSE_CLOSURE_COMPARE
-    return gl_FragCoord.x >= DIFFUSE_CLOSURE_COMPARE_SPLIT
-        * float(resolution_global.x);
-    #else
-    return DIFFUSE_CLOSURE == 1;
-    #endif
-}
+#include "/denoiser/debug/lighting_views.glsl"
 
 vec3 projectDiffuseLighting(MaxEntEncoding encoded, vec3 normal, vec3 Ng,
         vec3 primaryRay, float ggxAlpha, vec3 diffuseAlbedo) {
-    #if EON_ENABLED
-    // EON owns the nonlinear albedo response, so diffuseAlbedo must be passed
-    // into the BRDF rather than multiplied after projection. Dirt RT stores
-    // GGX alpha; EON's roughness parameter is its square root.
-    if (useHemisphereDiffuseDecoder() && ggxAlpha <= 1e-12) {
-        if (dot(normal, -normalize(primaryRay)) <= 0.0) return vec3(0.0);
-        return project_hemisphere_irradiance(encoded, Ng, normal)
-            * diffuseAlbedo / PI;
-    }
-    vec3 projected = eon_project_maxent(encoded.maxEntY, encoded.CoCg,
-        normal, -normalize(primaryRay),
-        sqrt(clamp(ggxAlpha, 0.0, 1.0)), diffuseAlbedo);
-    if (useHemisphereDiffuseDecoder()) {
-        float omega = encoded.maxEntY.w;
-        if (omega <= 1e-8) return vec3(0.0);
-        // Use unit energy so the baseline's low-light early-out cannot turn
-        // a small denominator into a large response-ratio amplification.
-        vec4 unitMoment = vec4(encoded.maxEntY.xyz / omega, 1.0);
-        float sphereIrradiance = maxent_irradiance(unitMoment, normal);
-        float hemisphereIrradiance = maxent_hemisphere_irradiance(
-            unitMoment, Ng, normal);
-        // Exact hemisphere cosine for Lambert; EON's normalized roughness
-        // factor retains the existing spherical approximation. This is not
-        // an exact convolution of the full rough BRDF on the hemisphere.
-        projected *= hemisphereIrradiance / max(sphereIrradiance, 1e-12);
-    }
-    return projected;
-    #else
-    if (useHemisphereDiffuseDecoder())
-        return project_hemisphere_irradiance(encoded, Ng, normal) * diffuseAlbedo;
-    return project_maxent_irradiance(encoded, normal) * diffuseAlbedo;
-    #endif
+    bool hemisphere = useHemisphereDiffuseDecoderAt(
+        gl_FragCoord.x, float(resolution_global.x));
+    return projectDiffuseLighting(encoded, normal, Ng, primaryRay,
+        ggxAlpha, diffuseAlbedo, hemisphere);
 }
 
 #include "/post/resolve_refraction.glsl"
@@ -225,13 +182,14 @@ void main() {
     vec2 primaryS;
     readPrimaryMaterial(xy, primaryCs, primaryCd, primaryS);
 
-    diffuseIlluminationData tmp = fetchDiffuse(pix);
-    vec3 refractionLighting = resolvePSRRefraction(xy);
+    MaxEntEncoding diffuse = readDiffuseFiltered(xy);
+    PSRResolveData psr = readPSRResolve(xy);
+    bool reusedScreen;
+    vec3 refractionLighting = resolvePSRRefraction(psr, diffuse, reusedScreen);
     SpecularMaxEnt reflectionMaxEnt;
     float reflectionVirtualDistance, reflectionDebugWeight;
     readReflMaxEnt(xy, reflectionMaxEnt, reflectionVirtualDistance,
         reflectionDebugWeight);
-
 
     float primaryIor = primaryTransmissionIor(primaryS.y);
     float primaryEtaRatio = eye_medium_global != 0u
@@ -240,7 +198,7 @@ void main() {
         rdVal, textureNormal, geometryNormal, rough,
         primaryCs, primaryS, primaryEtaRatio);
     vec3 diffuseLighting = projectDiffuseLighting(
-        tmp.data_swap, textureNormal, geometryNormal, rdVal, rough, diffAlbedo);
+        diffuse, textureNormal, geometryNormal, rdVal, rough, diffAlbedo);
 
     // MaxEnt 漫反射投影使用微法线；EON 开启时同时恢复粗糙漫反射响应。
 
@@ -268,7 +226,7 @@ void main() {
     #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_DIFFUSE_IRRADIANCE
     // Diffuse projection without the material diffuse-albedo multiplier.
     fragColor.xyz = projectDiffuseLighting(
-        tmp.data_swap, textureNormal, geometryNormal, rdVal, rough, vec3(1.0));
+        diffuse, textureNormal, geometryNormal, rdVal, rough, vec3(1.0));
 
     #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_PRIMARY_SURFACE_LIGHT
     fragColor.xyz = lightVal;
@@ -300,20 +258,19 @@ void main() {
     // ---------------------------------------------------------------------
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_TEMPORAL_HISTORY_SIGNAL
     {
-        MaxEntEncoding temporalHistory;
-        float effectiveSamples, rootMeanY2Unused;
-        readDiffuseHist(xy, temporalHistory, effectiveSamples, rootMeanY2Unused);
+        MomentState raw = momentRead(diffuseBuffer.data[addr(DIF_N_HIST, xy)]);
+        MaxEntEncoding temporalHistory = MaxEntEncoding(raw.mean, raw.chroma);
         fragColor.xyz = projectDiffuseLighting(temporalHistory, geometryNormal,
             geometryNormal, rdVal, rough, vec3(1.0));
     }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_FINAL_NORMALIZED_FIRST_MOMENT
     // 2*abs(E[R*u]/max(E[R], |E[R*u]|)); this is directionality, not RGB light.
-    fragColor.xyz = 2.0 * abs(tmp.data_swap.maxEntY.xyz / max(max(tmp.data_swap.maxEntY.w, length(tmp.data_swap.maxEntY.xyz)), 1e-6));
+    fragColor.xyz = 2.0 * abs(diffuse.maxEntY.xyz / max(max(diffuse.maxEntY.w, length(diffuse.maxEntY.xyz)), 1e-6));
 
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_KISH_EFFECTIVE_SAMPLES
-    // Blue is N_eff=1; red approaches the FP16 metadata storage limit.
-    fragColor.xyz = debugKishEffectiveSamples(tmp.weight);
+    fragColor.xyz = debugKishEffectiveSamples(momentNeff(momentRead(
+        diffuseBuffer.data[addr(DIF_N_HIST, xy)]).q));
 
     #elif DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_GATE_FILTERED_CURRENT
     {
@@ -355,7 +312,8 @@ void main() {
 
     #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_KISH_EFFECTIVE_SAMPLES
     // Read the committed current-frame history, not the final blend weight.
-    fragColor.xyz = debugKishEffectiveSamples(readMaxEntSpecularHistory(xy).historyEffectiveSamples);
+    fragColor.xyz = debugKishEffectiveSamples(momentNeff(momentRead(
+        reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)]).q));
 
     #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_RESOLVED_HISTORY_CONTRIBUTION
     // Exact history coefficient used by the Raw RT temporal commit: 1-alpha.
@@ -383,11 +341,8 @@ void main() {
     // Refraction and PSR (40-41).
     // ---------------------------------------------------------------------
     #elif DEBUG_VIEW == DEBUG_VIEW_REFRACTION_PSR_ROUTE
-    // PSR route: green=screen reuse, blue=environment, orange=cache fallback.
+    // Green marks endpoint reuse, blue marks sky, and orange marks current-pixel fallback.
     {
-        PSRResolveData psr = readPSRResolve(xy);
-        bool reusedScreen;
-        resolvePSRRefraction(xy, reusedScreen);
         fragColor.xyz = psr.environment ? vec3(0.0, 0.35, 1.0)
             : reusedScreen ? vec3(0.0, 1.0, 0.0)
             : psr.endpointValid ? vec3(1.0, 0.35, 0.0)
@@ -396,7 +351,6 @@ void main() {
 
     #elif DEBUG_VIEW == DEBUG_VIEW_REFRACTION_VIRTUAL_ENDPOINT_DISTANCE
     {
-        PSRResolveData psr = readPSRResolve(xy);
         float d = length(psr.endpointRelative);
         fragColor.xyz = psr.environment ? vec3(1.0)
             : jetColormap(logDistNorm(d));
@@ -407,13 +361,9 @@ void main() {
     // ---------------------------------------------------------------------
     #elif DEBUG_VIEW == DEBUG_VIEW_PATH_GUIDE_FINAL_DIRECTION
     {
-        uvec4 guideWords = readDiffuseDenoisedCurrentRaw(xy);
-        vec4 guideY = vec4(unpackHalf2x16(guideWords.x),
-            unpackHalf2x16(guideWords.y));
-        vec2 guideMetadata = unpackHalf2x16(guideWords.w);
-        bool guideValid = denoiserSigmaUsable(guideMetadata.x)
-            && guideMetadata.y <= -1.0 && guideY.w > 1e-8
-            && !any(isnan(guideY)) && !any(isinf(guideY));
+        MomentState guide = momentRead(readDiffuseDenoisedCurrentRaw(xy));
+        vec4 guideY = guide.mean;
+        bool guideValid = momentValid(guide) && guideY.w > 1e-8;
         if (!guideValid) {
             fragColor.xyz = vec3(0.0);
         } else {

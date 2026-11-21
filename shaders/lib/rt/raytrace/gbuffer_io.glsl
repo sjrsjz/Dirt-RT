@@ -162,7 +162,7 @@ vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
     // proposal p is the q*Li measure consumed by the deferred decoder.
     // Delta mirrors retain the existing Li convention with response F.
     if (any(isnan(incident)) || any(isinf(incident))) return vec3(0.0);
-    return clamp(incident, vec3(0.0), vec3(400.0 * div_avgExposure));
+    return clamp(incident, vec3(0.0), vec3(32000));
 }
 
 void writeReflectionOutput(uvec2 xy, FirstBounceData fb,
@@ -177,7 +177,7 @@ void writeReflectionOutput(uvec2 xy, FirstBounceData fb,
         signal = specularMaxEntFromRgbDirection(incident, refl_R);
         SpecularMaxEnt directSignal = specularMaxEntFromRgbDirection(
             clamp(directIncident, vec3(0.0),
-                vec3(64000.0)), directIncidentDirection);
+                vec3(32000.0)), directIncidentDirection);
         signal.maxEntY += directSignal.maxEntY;
         signal.CoCg += directSignal.CoCg;
         signal = sanitizeSpecularMaxEnt(signal);

@@ -2,7 +2,7 @@
 #define LIGHTING_SPECULAR_MAXENT_GLSL
 
 #include "/lib/common.glsl"
-#include "/lib/buffers/specular_buffer.glsl"
+#include "/denoiser/buffers/specular_buffer.glsl"
 #include "/lib/lighting/specular_maxent_cdf.glsl"
 
 // The reflection buffer stores moments of the proposal-weighted incident

@@ -1,8 +1,7 @@
 #ifndef COMPOSITE_REFRACTION_RESOLVE_GLSL
 #define COMPOSITE_REFRACTION_RESOLVE_GLSL
 
-// Resolve PSR endpoints from the screen, cache or environment. The caller
-// provides projectDiffuseLighting and the scene-buffer/lighting includes.
+// Resolve PSR lighting from the projected endpoint, current pixel, or sky.
 float primaryTransmissionIor(float transmissionCode) {
     if (transmissionCode < 0.999) return 1.0;
     int mediumClass = int(transmissionCode + 0.5);
@@ -12,8 +11,8 @@ float primaryTransmissionIor(float transmissionCode) {
     return 1.0;
 }
 
-vec3 resolvePSRRefraction(uvec2 xy, out bool reusedScreen) {
-    PSRResolveData psr = readPSRResolve(xy);
+vec3 resolvePSRRefraction(PSRResolveData psr, MaxEntEncoding currentDiffuse,
+        out bool reusedScreen) {
     reusedScreen = false;
 
     if (psr.environment) {
@@ -24,7 +23,7 @@ vec3 resolvePSRRefraction(uvec2 xy, out bool reusedScreen) {
     }
     if (!psr.endpointValid) return vec3(0.0);
 
-    vec3 resolved = vec3(0.0);
+    MaxEntEncoding incident = currentDiffuse;
     if (psr.screenCandidate) {
         vec4 clip = rtViewProjection * vec4(psr.endpointRelative, 1.0);
         if (clip.w > 1e-6) {
@@ -57,42 +56,25 @@ vec3 resolvePSRRefraction(uvec2 xy, out bool reusedScreen) {
                         if (length(position - psr.endpointRelative) > positionTolerance
                                 || dot(readDiffuseGeometryNormal(uvec2(tap)),
                                     psr.geometryNormal) <= 0.75) continue;
-                        MaxEntEncoding light;
-                        float effectiveSamples, rms;
-                        readDiffuseSwap(uvec2(tap), light, effectiveSamples, rms);
+                        MaxEntEncoding light = readDiffuseFiltered(uvec2(tap));
                         background.maxEntY += weight * light.maxEntY;
                         background.CoCg += weight * light.CoCg;
                         acceptedWeight += weight;
                     }
                 }
                 if (acceptedWeight > 1e-6) {
-                    background.maxEntY /= acceptedWeight;
-                    background.CoCg /= acceptedWeight;
-                    resolved = projectDiffuseLighting(background,
-                        psr.macroNormal, psr.geometryNormal, psr.refractedDirection,
-                        psr.roughness, psr.diffuseAlbedo);
+                    incident = MaxEntEncoding(background.maxEntY / acceptedWeight,
+                        background.CoCg / acceptedWeight);
                     reusedScreen = true;
                 }
             }
         }
     }
 
-    if (!reusedScreen) {
-        vec3 cachePosition = camPos + psr.endpointRelative
-            + psr.geometryNormal * RADIANCE_CACHE_SURFACE_EPSILON;
-        RadianceCache cache = loadRadianceCacheHistWorld(cachePosition);
-        if (radianceCacheValueValid(cache)) {
-            resolved = radianceCacheDiffuseIncident(cache,
-                psr.macroNormal) * psr.diffuseAlbedo;
-        }
-    }
-
+    vec3 resolved = projectDiffuseLighting(incident,
+        psr.macroNormal, psr.geometryNormal, psr.refractedDirection,
+        psr.roughness, psr.diffuseAlbedo);
     return psr.transmittance * (resolved + psr.surfaceLight);
-}
-
-vec3 resolvePSRRefraction(uvec2 xy) {
-    bool reusedScreen;
-    return resolvePSRRefraction(xy, reusedScreen);
 }
 
 #endif

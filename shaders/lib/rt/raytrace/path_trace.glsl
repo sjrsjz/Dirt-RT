@@ -1,6 +1,12 @@
 #ifndef DIRT_RT_RAYTRACE_PATH_TRACE_GLSL
 #define DIRT_RT_RAYTRACE_PATH_TRACE_GLSL
 
+#if defined(FIRST_LOBE_REFLECTION) && RADIANCE_CACHE_SCREEN_L1 && EON_ENABLED
+#define DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
+#include "/denoiser/history/screen_diffuse_cache.glsl"
+#include "/lib/lighting/diffuse_maxent.glsl"
+#endif
+
 // ray1/ray2 forward paths; secondary vertices may select any surface lobe.
 // ray3 primary refraction uses the endpoint traversal in refraction.glsl.
 
@@ -132,8 +138,10 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
         vec3 microNormal = macroNormal;
         #elif defined(FIRST_LOBE_REFLECTION)
         firstReflectionXi = rtBlueNoise2D(xy, 0u);
-        reflectionGuide = computeSpecularMaxEntGuide(
-            xy, SPECULAR_PATH_GUIDING_STRENGTH);
+        if (!isDeltaSpecular(surf.R.x)) {
+            reflectionGuide = computeSpecularMaxEntGuide(
+                xy, geometryNormal, SPECULAR_PATH_GUIDING_STRENGTH);
+        }
         vec3 microNormal = macroNormal;
         #endif
 
@@ -143,12 +151,11 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
         #if defined(FIRST_LOBE_REFLECTION)
         current_type = REFLECTION;
         bool firstDelta;
-        handleFirstBounce_Reflection(fb.rd_i, ro_o, macroNormal,
+        handleFirstBounce_Reflection(fb.rd_i, macroNormal,
             geometryNormal, microNormal, surf, rs, reflectionGuide,
             firstReflectionXi, bsdf_weight, next_rd,
             reflectionFirstQLiResponse, lastBsdfStrategyPdf, firstDelta);
         lastBsdfDelta = firstDelta;
-        lastNeeCompatible = true;
         #else
         current_type = DIFFUSION;
         prepareDiffuseDenoisedSurfaceReprojection(xy, ro_o - ro,
@@ -157,22 +164,24 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             fb.motionValid, cam.frameId, rtViewProjection,
             mat3(rtCurrentModelViewLocal),
             rtCurrentProjectionParamsLocal);
-        diffuseGuide = computeMaxEntGuide(xy, cam.frameId,
-            PATH_GUIDING_STRENGTH);
-        handleFirstBounce_Diffuse(fb.rd_i, ro_o, macroNormal,
+        if (lobes.P_diff > 1e-8) {
+            diffuseGuide = computeMaxEntGuide(xy, cam.frameId,
+                geometryNormal, PATH_GUIDING_STRENGTH);
+        }
+        handleFirstBounce_Diffuse(fb.rd_i, macroNormal,
             geometryNormal, surf, lobes, diffuseGuide,
             rtBlueNoise2D(xy, 0u),
             bsdf_weight, next_rd,
             lastBsdfStrategyPdf);
         lastBsdfDelta = false;
-        lastNeeCompatible = true;
         #endif
 
         bool firstHasSunNee = (current_type == DIFFUSION
                     && lobes.P_diff > 1e-8)
                 || (current_type == REFLECTION
                     && !isDeltaSpecular(surf.R.x));
-        if (!isDarkened && firstHasSunNee) {
+        lastNeeCompatible = !isDarkened && firstHasSunNee;
+        if (lastNeeCompatible) {
             vec3 sunWi, sunLi;
             float lightPdf;
             vec3 sunSamplingNormal = macroNormal;
@@ -187,11 +196,9 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                     sunWi, sunLi, lightPdf)) {
                 L_direct_0_dir = sunWi;
                 if (current_type == DIFFUSION) {
-                    float proposalPdf = (1.0 - diffuseGuide.prob)
-                            * (1.0 / (2.0 * PI));
-                    proposalPdf += diffuseGuide.prob * maxent_guiding_pdf(
-                        sunWi, diffuseGuide.axis, diffuseGuide.kappa);
-                    float misWeight = powerHeuristic(lightPdf, proposalPdf);
+                    float proposalPdf = primaryGuideMixturePdf(
+                        diffuseGuide, 1.0 / (2.0 * PI), sunWi);
+                    float misWeight = balanceHeuristic(lightPdf, proposalPdf);
                     #if EON_ENABLED
                     // The deferred EON projection supplies f_r * NoL * rho.
                     L_direct_0 = max(vec3(0.0), sunLi
@@ -209,10 +216,9 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                     if (evaluateSpecularBRDF(-fb.rd_i, sunWi, macroNormal,
                             surf.Cs, surf.S.x, surf.S.y, rs, surf.R.x,
                             fSpecTimesNoL, pdfNDF)) {
-                        float proposalPdf = specularGuideMixturePdf(
+                        float proposalPdf = primaryGuideMixturePdf(
                             reflectionGuide, pdfNDF, sunWi);
-                        float misWeight = powerHeuristic(
-                            lightPdf, proposalPdf);
+                        float misWeight = balanceHeuristic(lightPdf, proposalPdf);
                         // Convert the light-proposal sample to the same q*Li
                         // measure as the VNDF continuation sample.
                         L_direct_0_incident = max(vec3(0.0), sunLi *
@@ -265,8 +271,9 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                 float lightPdf = sunDirectionPdf(rd_i, lightDir);
                 if (lastNeeCompatible && !lastBsdfDelta
                         && lightPdf > 0.0) {
-                    discWeight = powerHeuristic(
-                            lastBsdfStrategyPdf, lightPdf);
+                    discWeight = depth == 1
+                        ? balanceHeuristic(lastBsdfStrategyPdf, lightPdf)
+                        : powerHeuristic(lastBsdfStrategyPdf, lightPdf);
                 }
                 sky += sunDisc * discWeight;
                 if (any(isnan(sky)) || any(isinf(sky))) sky = vec3(0.0);
@@ -316,6 +323,28 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             // --- Lobe probabilities ---
             LobeProbs lobes = computeLobeProbs(surf, rd_i, macroNormal, rs2);
 
+            #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
+            bool cachedDiffuse = false;
+            if (depth == 1 && !surfaceInside && surf.S.y <= 1e-4
+                    && lobes.P_diff > 1e-8 && cam.world_type == uint(world_type_global)) {
+                vec4 surfaceMotion = getPrimarySurfaceMotion(tmp_Payload);
+                if (surfaceMotion.w >= 0.5) {
+                    vec3 previousPosition = ro_o - prevRaytracingCamPos - surfaceMotion.xyz;
+                    MaxEntEncoding incident;
+                    if (readScreenDiffuseCache(previousPosition, geometryNormal, cam.frameId, incident)) {
+                        bool hemisphere = useHemisphereDiffuseDecoderAt(
+                            float(xy.x) + 0.5, float(resolution_global.x));
+                        vec3 diffuseLighting = projectDiffuseLighting(incident, macroNormal,
+                            geometryNormal, rd_i, surf.R.x,
+                            evaluateDiffuseAlbedo(surf, rd_i, macroNormal), hemisphere);
+                        cachedDiffuse = !any(isnan(diffuseLighting)) && !any(isinf(diffuseLighting));
+                        if (cachedDiffuse)
+                            L_indirect += throughput * diffuseLighting;
+                    }
+                }
+            }
+            #endif
+
             // --- Secondary bounce: stochastic mixture ---
             vec3 bsdf_weight;
             vec3 next_rd;
@@ -342,6 +371,10 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             // decide whether direct lighting exists at this vertex.
             bool sampledDiffuseLobe = current_type == DIFFUSION;
             bool hasDiffuseSunNee = lobes.P_diff > 1e-8;
+            #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
+            // The cached diffuse term already includes the incident solar disc.
+            hasDiffuseSunNee = hasDiffuseSunNee && !cachedDiffuse;
+            #endif
             bool hasSpecularSunNee = lobes.P_spec > 1e-8
                     && !isDeltaSpecular(surf.R.x);
             if (!isDarkened && (hasDiffuseSunNee || hasSpecularSunNee)) {
@@ -387,6 +420,11 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                 }
                 L_indirect += neeContrib;
             }
+
+            #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
+            // The diffuse integral was added once above, independent of lobe selection.
+            if (cachedDiffuse && sampledDiffuseLobe) break;
+            #endif
 
             // --- Radiance-cache path termination ---
             // Query only after NEE so direct sunlight is never replaced.

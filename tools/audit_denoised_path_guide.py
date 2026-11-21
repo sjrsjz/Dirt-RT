@@ -21,27 +21,21 @@ def main():
     groups = re.search(r'^rt.groups = (.+)$', props, re.M)[1].split()
     assert groups == ['0', '1', '1', '1', '2', '3']
     assert sorted(p.name for p in shaders.glob('ray*.rgen')) == [f'ray{i}.rgen' for i in range(6)]
-    assert not (shaders/'composite57.csh').exists()
     assert 'radiance_cache.glsl' in source['ray4.rgen']
     assert 'radiance_cache_rgen.glsl' in source['ray5.rgen']
     for i in range(6):
         for stage in ('rahit', 'rchit', 'rmiss'):
             assert (shaders/f'ray{i}_0.{stage}').exists()
-    buf = source['lib/buffers/diffuse_buffer.glsl']
+    buf = source['denoiser/buffers/diffuse_buffer.glsl']
     layers = [int(v) for v in re.findall(r'^#define DIF_N_\w+\s+(\d+)u', buf, re.M)]
     assert sorted(layers) == list(range(8))
     assert 'bufferObject.2 = 128 true 1.1 1.1' in props
-    scratch = source['lib/lighting/denoiser/scratch_io.glsl']
-    assert 'bloomAtlas_Sampler' in scratch and 'bloomBlur_Sampler' in scratch
-    assert 'DIF_N_CURRENT_' not in buf
-    resolve = source['post/denoiser/diffuse/resolve.glsl']
-    assert 'DIF_N_PATHGUIDE' not in buf
-    assert 'DIF_N_PATHGUIDE' not in resolve
     assert 'prepareDiffuseDenoisedSurfaceReprojection' in source['lib/rt/raytrace/path_trace.glsl']
     assert 'readDiffuseDenoisedReprojectionForFrame(pixel' in expand(shaders/'lib/rt/raytrace/transport.glsl')
-    assert 'publishDenoisedReprojection' not in source['post/denoiser/diffuse/temporal.glsl']
-    assert 'readDiffuseHistGeoRaw' not in source['post/denoiser/diffuse/temporal.glsl']
-    assert 'readDiffuseSwap(pixel' in source['post/denoiser/diffuse/temporal.glsl']
+    temporal = source['denoiser/passes/temporal.glsl']
+    publish = source['denoiser/passes/publish.glsl']
+    assert 'readDiffuseSwapRaw(pixel)' in temporal
+    assert 'writeDiffuseDenoisedCurrentRaw(p, words)' in publish
     rgen = source['lib/rt/raytrace_rgen.glsl']
     ray4 = source['ray4.rgen']
     gbuffer_io = source['lib/rt/raytrace/gbuffer_io.glsl']
@@ -56,7 +50,6 @@ def main():
     assert 'fb.rd_i = primaryRay;' in gbuffer_io
     assert 'loadPrimarySurfaceGBuffer(xy, ro, rd, fb, surf);' in source['lib/rt/raytrace/path_trace.glsl']
     assert 'TraceRefractionPSR(pixel, origin, direction);' in rgen
-    assert 'colortex5' not in resolve
     assert not any(re.search(r'\b(?:u?vec[234]|ivec[234]|float|int|uint|bool)\s+packed\b', text)
                    for text in source.values())
     # Current-parity guide moments retain the exact FP16 resolved-light words.
@@ -69,11 +62,12 @@ def main():
     # Daytime stays on the canonical complementary MIS pair.
     trace = source['lib/rt/raytrace/path_trace.glsl']
     assert 'cam.frameId, rtViewProjection' in trace
-    assert trace.count('float misWeight = powerHeuristic(lightPdf, proposalPdf);') == 1
-    assert 'lastBsdfStrategyPdf, lightPdf' in trace
+    assert trace.count('float misWeight = balanceHeuristic(lightPdf, proposalPdf);') == 2
+    assert 'balanceHeuristic(lastBsdfStrategyPdf, lightPdf)' in trace
+    assert 'lastNeeCompatible = !isDarkened && firstHasSunNee;' in trace
     assert 'writeDiffuseOutput(' in trace and 'L_direct_0_dir, ro' in trace
-    print(json.dumps(dict(rt_stages=6, diffuse_layers=10, bytes_per_pixel=160,
-                         bytes_released_per_pixel=80, packed_cases=10000,
+    print(json.dumps(dict(rt_stages=6, diffuse_layers=len(layers),
+                         bytes_per_pixel=16 * len(layers), packed_cases=10000,
                          obsolete_pg_symbols=0, scope='CPU packing and source contract; no GPU execution'), indent=2))
 
 

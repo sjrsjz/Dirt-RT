@@ -1,9 +1,8 @@
 """Compare every rule and metric in local GPU capture YAML files.
 
 Usage:
-    python tools/compare_gpu_profiles.py temp/analysis_9.yaml \
-        temp/analysis_10.yaml temp/analysis_11.yaml --labels 9 10 11 \
-        --output-dir temp/bench9/profile
+    python tools/compare_gpu_profiles.py baseline.yaml candidate.yaml \
+        --labels baseline candidate --output-dir temp/profile_comparison
 
 This is a CPU-only reader; it neither compiles shaders nor executes GPU work.
 Range names plus occurrence numbers provide a lookup, not proof that shader

@@ -10,12 +10,9 @@ screen.MATERIAL = 材质
 screen.DIFFUSE_CLOSURE = 漫反射方向响应
 screen.POM = 视差遮蔽映射
 screen.RADIANCE_CACHE = 稀疏辐射率缓存
-screen.MAXENT_DENOISER = MaxEnt 降噪器
-screen.MAXENT_TEMPORAL = 时域累积
+screen.MAXENT_DENOISER = 矩降噪器
 screen.MAXENT_DIFFUSE_TEMPORAL = 漫反射时域
 screen.MAXENT_SPECULAR_TEMPORAL = 镜面时域
-screen.MAXENT_VARIANCE = 方差准备
-screen.MAXENT_SPATIAL = 空域滤波
 screen.BLOOM = 泛光
 screen.EXPOSURE_DISPLAY = 曝光与显示
 screen.ADVANCED = 高级
@@ -24,9 +21,6 @@ screen.DEBUG = 调试
 # ===========================================================================
 # 光线追踪
 # ===========================================================================
-option.ACCUMULATION_LENGTH = 折射历史帧数
-option.ACCUMULATION_LENGTH.comment = 折射降噪器使用的最大重投影历史。MaxEnt 反射历史由下方的独立选项控制。
-
 option.RAY_BOUNCES = 光线弹射次数
 option.RAY_BOUNCES.comment = 每条相机路径最多访问的表面数。增加跳数可保留更深层的间接光与透射，但会直接增加 GPU 开销。
 
@@ -97,6 +91,11 @@ option.BINARY_SEARCH_STEPS.comment = 线性步进后的二分搜索细化迭代�
 # ===========================================================================
 # 稀疏辐射率缓存
 # ===========================================================================
+option.RADIANCE_CACHE_SCREEN_L1 = 屏幕空间 L1
+option.RADIANCE_CACHE_SCREEN_L1.comment = 在 EON 模式下，对反射射线击中的不透明表面复用通过校验的上一帧漫反射光照。未命中时走常规追踪与体素缓存路径。
+value.RADIANCE_CACHE_SCREEN_L1.0 = 关
+value.RADIANCE_CACHE_SCREEN_L1.1 = 开
+
 option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = 每帧新分配体素块
 option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = 限制每帧物理体素块分配数量。数值越低越能抑制帧时间尖峰，数值越高则新出现的几何体收敛越快。
 
@@ -134,10 +133,6 @@ option.RADIANCE_CACHE_RIS_GUIDING_KAPPA = 缓存 RIS 引导锐度
 option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = RIS 选中方向周围连续采样波瓣的集中度。数值越高越聚焦，可能更快命中紧凑光源，但对过期或不精确方向更敏感；数值越低越稳健。
 
 # ===========================================================================
-# MaxEnt 共享时域响应
-# ===========================================================================
-
-# ===========================================================================
 # MaxEnt 漫反射时域
 # ===========================================================================
 option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = 重投影深度缩放
@@ -157,30 +152,6 @@ option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = 时域重投影允许的
 
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = 镜面重投影半径
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = 镜面时域足迹的像素半径。提高会允许更宽的反射重投影运动。
-
-# ===========================================================================
-# MaxEnt 方差准备
-# ===========================================================================
-option.MAXENT_VARIANCE_KERNEL_SIGMA = 核 Sigma
-option.MAXENT_VARIANCE_KERNEL_SIGMA.comment = 漫反射与镜面共用的短历史 Bures 方差池化高斯核宽度。实现先汇聚线性矩，再计算 g^-3 方差闭包。提高可增强稳定性，但会降低边缘精度。
-
-option.MAXENT_VARIANCE_SPATIAL_ONLY_SAMPLES = 强制空域有效帧数
-option.MAXENT_VARIANCE_SPATIAL_ONLY_SAMPLES.comment = 漫反射与镜面方差准备在达到该Kish有效帧数前使用空域重建时域矩所得的MC方差。
-
-option.MAXENT_VARIANCE_TRANSITION_SAMPLES = 方差过渡有效帧数
-option.MAXENT_VARIANCE_TRANSITION_SAMPLES.comment = 强制空域阶段结束后，再经过该数量的Kish有效帧从空域MC方差平滑切换到时域MC方差。
-
-# ===========================================================================
-# MaxEnt 空域滤波
-# ===========================================================================
-option.MAXENT_SPATIAL_PLANE_DISTANCE_TOLERANCE = 平面距离容差
-option.MAXENT_SPATIAL_PLANE_DISTANCE_TOLERANCE.comment = MaxEnt 虚像拒绝、折射和路径引导空域测试共用的相对投影平面深度容差。数值越大，越允许跨平面滤波。
-
-option.MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY = 漫反射光场灵敏度
-option.MAXENT_SPATIAL_DIFFUSE_LIGHT_FIELD_SENSITIVITY.comment = 按方差归一化的漫反射 Bures 拒绝强度。提高会保留更多光场对比，降低则会进行更多平滑。
-
-option.MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY = 镜面光场灵敏度
-option.MAXENT_SPATIAL_SPECULAR_LIGHT_FIELD_SENSITIVITY.comment = 按方差归一化的镜面 Bures 拒绝强度。提高会保留更多反射对比，降低则会进行更多平滑。
 
 # ===========================================================================
 # 泛光
@@ -277,5 +248,12 @@ value.DEBUG_VIEW.60 = 【运动】实体匹配状态
 value.DEBUG_VIEW.61 = 【运动】实体世界位移
 value.DEBUG_VIEW.62 = 【运动】主表面屏幕速度
 
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE = 时域响应尺度
-option.MAXENT_TEMPORAL_RESPONSE_DISTANCE_SCALE.comment = 在连续的方差归一化响应中缩放当前帧与历史的光照平方差；数值越高，对变化响应越快。
+option.MOMENT_HISTORY_CAP = 原始时域有效样本上限
+option.MOMENT_HISTORY_CAP.comment = 计算原始时域混合权重时使用的有效样本数上限。
+option.MOMENT_FAST_RESPONSE = 快速光响应
+option.MOMENT_FAST_RESPONSE.comment = 比较当前帧滤波后的 4×4 探针和聚合后的重投影历史。
+option.MOMENT_DIFFUSE_LAMBDA = 漫反射响应 λ
+option.MOMENT_SPECULAR_LAMBDA = 镜面响应 λ
+option.MOMENT_PROBE_RADIUS = 响应探针半径倍率
+option.MOMENT_ROUGHNESS_GATE = 镜面粗糙度拒绝
+option.MOMENT_SPECULAR_RESPONSE_CURVE = 镜面响应粗糙度曲线

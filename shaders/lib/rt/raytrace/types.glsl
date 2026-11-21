@@ -22,6 +22,7 @@ struct GuideInfo {
     vec3 axis;
     float kappa;
     float prob;
+    float lowerMass;
     bool valid;
 };
 
@@ -30,6 +31,7 @@ GuideInfo emptyGuideInfo() {
     g.axis = vec3(0.0, 1.0, 0.0);
     g.kappa = 0.0;
     g.prob = 0.0;
+    g.lowerMass = 0.0;
     g.valid = false;
     return g;
 }
