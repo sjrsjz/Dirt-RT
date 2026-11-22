@@ -125,10 +125,11 @@ vec3 sampleRadianceCacheDirection(RadianceCacheGuideInfo guide,
     return normalize(direction);
 }
 
-vec3 evaluateRadianceCacheHit(vec3 rayOrigin, vec3 rayDirection, vec3 hitPos, float hitDistance) {
-    vec3 payloadNormal = payload_unpackGeomNormal(tmp_Payload.data);
-    int blockID;
-    payload_unpackShadow(tmp_Payload.data, blockID);
+vec3 evaluateRadianceCacheHit(SurfaceRayPayload hit, vec3 rayOrigin, vec3 rayDirection) {
+    SurfaceGeometry geometry = loadSurfaceGeometry(hit);
+    vec3 payloadNormal = geometry.normal;
+    int blockID = geometry.blockID;
+    vec3 hitPos = rayOrigin + rayDirection * hit.distance;
 
     // 体素中心探针仍可能位于实心方块内部。从内部命中的不透明背面
     // 是有效的完全遮挡样本，不能翻转法线后当作正常受光表面评估。
@@ -136,7 +137,7 @@ vec3 evaluateRadianceCacheHit(vec3 rayOrigin, vec3 rayDirection, vec3 hitPos, fl
         return vec3(0.0);
     }
 
-    Material evaluated = evaluateMaterial(tmp_Payload, rayOrigin,
+    Material evaluated = evaluateMaterial(hit, geometry, rayOrigin,
         rayDirection, 1u);
     vec3 geometryNormal = faceforward(payloadNormal, payloadNormal, rayDirection);
     vec3 macroNormal = evaluated.macroNormal;
@@ -166,7 +167,7 @@ vec3 evaluateRadianceCacheHit(vec3 rayOrigin, vec3 rayDirection, vec3 hitPos, fl
     vec3 diffuseRadiance = (recursiveDiffuseIncident + directIncident) * diffuseAlbedo;
 
     MediumResult medium = evalMedium(
-            hitDistance,
+            hit.distance,
             rayDirection,
             rayOrigin.y,
             false,
@@ -232,20 +233,12 @@ void main() {
     rtCurrentConeWidth = VOXEL_SIZE;
     rtCurrentConeSpread = 0.0;
 
-    vec3 hitPos, hitDirection;
-    float hitDistance = raycastMin(
-            probePosition,
-            rayDirection,
-            hitPos,
-            hitDirection,
-            true,
-            false,
-            RC_TRACE_T_MIN
-        );
+    SurfaceRayPayload hit = traceSurfaceRay(probePosition, rayDirection,
+        RC_TRACE_T_MIN, RT_MAX_TRACE_DISTANCE, false);
 
-    vec3 radiance = hitDistance < -0.5
+    vec3 radiance = hit.distance < -0.5
         ? sampleSkyNoSun(probePosition.y, rayDirection, -skySunDirection())
-        : evaluateRadianceCacheHit(probePosition, rayDirection, hitPos, hitDistance);
+        : evaluateRadianceCacheHit(hit, probePosition, rayDirection);
 
     radiance *= estimatorWeight;
     if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);

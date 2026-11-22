@@ -1,9 +1,10 @@
 #version 460 core
-#extension GL_EXT_ray_tracing : enable
+#extension GL_EXT_ray_tracing : require
 
 #include "/lib/rt/payload.glsl"
-layout(location = 6) rayPayloadInEXT Payload payload;
 
-void main(void) {
-    payload_packHitDistance(payload.data, -1.0);
+layout(location = 6) rayPayloadInEXT SurfaceRayPayload payload;
+
+void main() {
+    payload.distance = -1.0;
 }

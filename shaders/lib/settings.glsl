@@ -20,7 +20,7 @@
 
 // -- Ray Tracing --
 #define RAY_BOUNCES 5 // Max ray bounces before termination. Higher = better image quality, lower FPS. [2 3 4 5 6 7]
-#define TERRAIN_LIGHT_BVH // Importance sample emissive terrain at the first diffuse vertex (requires Vulkanite LightBVH).
+#define TERRAIN_LIGHT_BVH // Importance sample emissive terrain for primary diffuse and eligible reflected hits (requires Vulkanite LightBVH).
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
 #define SPECULAR_PATH_GUIDING_STRENGTH 0.5 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
 #define SUN_PATH_ROTATION 30.0 // Latitude-like sun path tilt. 30 degrees is the clear-sky spring reference used by the atmosphere calibration. [0 15 30 45 60 75 90]
@@ -69,10 +69,10 @@
 #define BLOOM_CHROMATIC_SCATTER 0.5 // Rayleigh fraction of lens-scattering power. 0 = wavelength-independent large-particle limit; 1 = pure small-particle Rayleigh limit. [0.0 0.125 0.25 0.375 0.5 0.625 0.75 0.875 1.0]
 
 // -- Exposure & Display --
-#define DISPLAY_MAX_LUMINANCE 100 // Peak brightness of your display in nits (cd/m²). Used for HDR exposure calculation. [50 75 100 150 200 300 400 500 600 700 800 900 1000]
-#define DISPLAY_PAPER_WHITE_LUMINANCE 0.5 // Target paper white luminance in sRGB normalized space (0–1). Sets the mid-gray anchor for auto exposure — lower = brighter scene. [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0]
+#define DISPLAY_MAX_LUMINANCE 100 // Peak brightness reference in nits for auto exposure. Higher values lower the target exposure. [50 75 100 150 200 300 400 500 600 700 800 900 1000]
+#define DISPLAY_PAPER_WHITE_LUMINANCE 0.5 // Target sRGB brightness for the exposure meter. Higher values raise the target exposure. [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0]
 #define AUTO_EXPOSURE_OUTLIER_TOLERANCE 2.0 // Log-luminance outlier weighting width. Lower values reject extreme samples more aggressively; higher values retain more of them. [0.25 0.5 0.75 1.0 1.5 2.0 3.0 4.0 6.0 8.0]
-#define EXPOSURE_CURVE_K 0.0 // Highlight compression before tonemap: f(x)=ln(k+e^x)-ln(1+k). 0=off, higher=more compression. [0.0 0.1 0.25 0.5 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0]
+#define EXPOSURE_CURVE_K 0.0 // Shadow toe before tone mapping. Higher values deepen shadows at a fixed exposure. [0.0 0.1 0.25 0.5 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0]
 #define PUPIL_MIN_DIAMETER_MM 2.0 // Minimum physical pupil diameter in millimetres. Limits fast optical adaptation in bright scenes; neural adaptation still supplies the remaining exposure range. [1.0 1.5 2.0 2.5 3.0 3.5 4.0]
 #define PUPIL_MAX_DIAMETER_MM 8.0 // Maximum physical pupil diameter in millimetres. Limits fast optical adaptation in dark scenes; neural adaptation still supplies the remaining exposure range. [4.0 5.0 6.0 7.0 8.0 9.0 10.0]
 

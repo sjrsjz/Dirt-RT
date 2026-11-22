@@ -1,7 +1,8 @@
 #version 430 core
 
 layout(local_size_x = 8, local_size_y = 8) in;
-const vec2 workGroupsRender = vec2(0.0625, 0.0625);
+// Iris applies this scale before dividing by the compute workgroup size.
+const vec2 workGroupsRender = vec2(0.5, 0.5);
 
 #include "/lib/constants.glsl"
 #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)

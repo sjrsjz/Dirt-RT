@@ -4,7 +4,12 @@
 struct RtTextureFootprint {
     vec2 dx;
     vec2 dy;
+};
+
+struct RtTextureFilter {
+    vec2 axis;
     float lod;
+    int taps;
 };
 
 struct RtTextureEllipse {
@@ -71,20 +76,6 @@ RtTextureEllipse rtTextureEllipse(ivec2 baseTextureSize,
     return result;
 }
 
-float rtFiniteAnisotropyLod(ivec2 baseTextureSize, vec2 gradientX,
-        vec2 gradientY) {
-    const float MAX_ANISOTROPY = 8.0;
-    RtTextureEllipse ellipse = rtTextureEllipse(baseTextureSize,
-        gradientX, gradientY);
-    float perTapFootprint = max(ellipse.minorTexels,
-        ellipse.majorTexels / MAX_ANISOTROPY);
-    return log2(max(perTapFootprint, 1.0));
-}
-
-vec2 rtWrapAtlasCoordinate(vec2 uv, vec4 atlas) {
-    return atlas.xy + fract((uv - atlas.xy) / atlas.zw) * atlas.zw;
-}
-
 float rtEntitySafeLod(ivec2 baseTextureSize, vec4 atlas) {
     ivec2 low = ivec2(round(atlas.xy * vec2(baseTextureSize)));
     ivec2 high = ivec2(round((atlas.xy + atlas.zw) * vec2(baseTextureSize)));
@@ -100,41 +91,62 @@ float rtEntitySafeLod(ivec2 baseTextureSize, vec4 atlas) {
 // itself would therefore still choose the major-axis mip and reproduce the old
 // grazing-angle blur. Split the long axis into up to eight isotropic samples,
 // each evaluated at the short-axis mip.
-vec4 rtSampleAnisotropic(sampler2D textureSampler, vec2 uv, vec4 atlas,
-        ivec2 baseTextureSize, RtTextureFootprint footprint,
-        bool wrapWithinAtlasBox) {
+RtTextureFilter rtPrepareTextureFilter(ivec2 baseTextureSize, vec4 atlas,
+        RtTextureFootprint footprint, bool wrapWithinAtlasBox) {
     const int MAX_TAPS = 8;
+    vec2 texelX = footprint.dx * vec2(baseTextureSize);
+    vec2 texelY = footprint.dy * vec2(baseTextureSize);
+    // The Frobenius norm bounds the major axis. Here the full ellipse would
+    // always select one sample at mip 0.
+    if (dot(texelX, texelX) + dot(texelY, texelY) <= 1.0)
+        return RtTextureFilter(vec2(0.0), 0.0, 1);
     RtTextureEllipse ellipse = rtTextureEllipse(baseTextureSize,
         footprint.dx, footprint.dy);
     float minorLength = max(ellipse.minorTexels, 1.0);
-    int tapCount = int(ceil(clamp(ellipse.majorTexels / minorLength,
-        1.0, float(MAX_TAPS))));
+    RtTextureFilter filterValue;
+    filterValue.axis = ellipse.majorUv;
+    filterValue.taps = int(ceil(clamp(ellipse.majorTexels / minorLength, 1.0, float(MAX_TAPS))));
     // If the ellipse exceeds MAX_TAPS:1, raise the per-tap mip so the long
     // direction remains band-limited instead of aliasing.
-    float perTapLength = max(minorLength,
-        ellipse.majorTexels / float(tapCount));
-    float sampleLod = clamp(log2(perTapLength), 0.0,
-        rtMaxSpriteLod(baseTextureSize, atlas));
+    float perTapLength = max(minorLength, ellipse.majorTexels / float(filterValue.taps));
+    filterValue.lod = clamp(log2(perTapLength), 0.0, rtMaxSpriteLod(baseTextureSize, atlas));
     if (!wrapWithinAtlasBox)
-        sampleLod = min(sampleLod, rtEntitySafeLod(baseTextureSize, atlas));
-    // Clamp against the coarser of the two trilinear levels. With a missing
-    // mip chain this is conservative; the sampler's base-level fallback is safe.
-    vec2 entityInset = min(0.5 * exp2(ceil(sampleLod)) / vec2(baseTextureSize),
-        0.5 * atlas.zw);
+        filterValue.lod = min(filterValue.lod, rtEntitySafeLod(baseTextureSize, atlas));
+    return filterValue;
+}
 
+vec4 rtSampleAnisotropic(sampler2D textureSampler, vec2 uv, vec4 atlas,
+        ivec2 baseTextureSize, RtTextureFilter filterValue, bool wrapWithinAtlasBox) {
+    float invTapCount = 1.0 / float(filterValue.taps);
     vec4 result = vec4(0.0);
-    for (int tap = 0; tap < MAX_TAPS; ++tap) {
-        if (tap >= tapCount) break;
-        float offset = (float(tap) + 0.5) / float(tapCount) - 0.5;
-        vec2 sampleUv = uv + ellipse.majorUv * offset;
-        if (wrapWithinAtlasBox)
-            sampleUv = rtWrapAtlasCoordinate(sampleUv, atlas);
-        else
-            sampleUv = clamp(sampleUv, atlas.xy + entityInset,
-                atlas.xy + atlas.zw - entityInset);
-        result += textureLod(textureSampler, sampleUv, sampleLod);
+    if (wrapWithinAtlasBox) {
+        vec2 invExtent = 1.0 / max(atlas.zw, vec2(1e-12));
+        vec2 local = (uv - atlas.xy) * invExtent;
+        if (filterValue.taps == 1)
+            return textureLod(textureSampler, atlas.xy + fract(local) * atlas.zw, filterValue.lod);
+        vec2 axis = filterValue.axis * invExtent;
+        for (int tap = 0; tap < 8; ++tap) {
+            if (tap >= filterValue.taps) break;
+            float offset = (float(tap) + 0.5) * invTapCount - 0.5;
+            vec2 sampleUV = atlas.xy + fract(local + axis * offset) * atlas.zw;
+            result += textureLod(textureSampler, sampleUV, filterValue.lod);
+        }
+    } else {
+        // Clamp the entire coarser trilinear footprint to the skin's island.
+        vec2 inset = min(0.5 * exp2(ceil(filterValue.lod)) / vec2(baseTextureSize),
+            0.5 * atlas.zw);
+        vec2 lo = atlas.xy + inset;
+        vec2 hi = atlas.xy + atlas.zw - inset;
+        if (filterValue.taps == 1)
+            return textureLod(textureSampler, clamp(uv, lo, hi), filterValue.lod);
+        for (int tap = 0; tap < 8; ++tap) {
+            if (tap >= filterValue.taps) break;
+            float offset = (float(tap) + 0.5) * invTapCount - 0.5;
+            vec2 sampleUV = clamp(uv + filterValue.axis * offset, lo, hi);
+            result += textureLod(textureSampler, sampleUV, filterValue.lod);
+        }
     }
-    return result / float(tapCount);
+    return result * invTapCount;
 }
 
 // LabPBR's G/B/A channels do not form one continuously filterable color:
@@ -160,9 +172,9 @@ vec4 rtFetchAtlasSemanticTexel(sampler2D textureSampler, vec2 uv,
 }
 
 vec4 rtSampleLabPbrSpecular(sampler2D textureSampler, vec2 uv,
-        vec4 atlas, ivec2 baseTextureSize, RtTextureFootprint footprint) {
+        vec4 atlas, ivec2 baseTextureSize, RtTextureFilter filterValue) {
     vec4 filtered = rtSampleAnisotropic(textureSampler, uv, atlas,
-        baseTextureSize, footprint, true);
+        baseTextureSize, filterValue, true);
     vec4 semantic = rtFetchAtlasSemanticTexel(
         textureSampler, uv, atlas, baseTextureSize);
     // LabPBR smoothness is an 8-bit channel. This half-code threshold selects
@@ -195,8 +207,7 @@ vec3 rtIntersectDifferentialPlane(vec3 rayOrigin, vec3 rayDirection,
 // the tangent plane at the hit, then transformed by the triangle's dUV/dP
 // Jacobian. The anisotropic sampler can therefore preserve the short axis of a
 // grazing footprint instead of turning its long axis into an isotropic mip.
-RtTextureFootprint rtPrimaryTextureFootprint(ivec2 baseTextureSize,
-        vec4 atlas, vec3 hitPosition, vec3 geometryNormal,
+RtTextureFootprint rtPrimaryTextureFootprint(vec3 hitPosition, vec3 geometryNormal,
         vec3 gradientU, vec3 gradientV, vec2 pixel, vec2 launchSize,
         vec3 corner0, vec3 corner1, vec3 corner2, vec3 corner3,
         mat4 viewInverse, vec2 jitter) {
@@ -213,8 +224,6 @@ RtTextureFootprint rtPrimaryTextureFootprint(ivec2 baseTextureSize,
     RtTextureFootprint result;
     result.dx = vec2(dot(gradientU, deltaX), dot(gradientV, deltaX));
     result.dy = vec2(dot(gradientU, deltaY), dot(gradientV, deltaY));
-    result.lod = clamp(rtFiniteAnisotropyLod(baseTextureSize,
-        result.dx, result.dy), 0.0, rtMaxSpriteLod(baseTextureSize, atlas));
     return result;
 }
 
@@ -223,8 +232,7 @@ RtTextureFootprint rtPrimaryTextureFootprint(ivec2 baseTextureSize,
 // ray-cone footprint. Unlike the old 1/|N.V| isotropic LOD this does not blur
 // both axes by the grazing-angle major axis, and it contains no bounce-count
 // multiplier unrelated to the actual path.
-RtTextureFootprint rtSecondaryTextureFootprint(ivec2 baseTextureSize,
-        vec4 atlas, float coneWidth, vec3 rayDirection,
+RtTextureFootprint rtSecondaryTextureFootprint(float coneWidth, vec3 rayDirection,
         vec3 geometryNormal, vec3 tangent, vec3 gradientU,
         vec3 gradientV) {
     float minorWorld = max(coneWidth, 0.0);
@@ -243,8 +251,6 @@ RtTextureFootprint rtSecondaryTextureFootprint(ivec2 baseTextureSize,
         dot(gradientV, deltaMinor));
     result.dy = vec2(dot(gradientU, deltaMajor),
         dot(gradientV, deltaMajor));
-    result.lod = clamp(rtFiniteAnisotropyLod(baseTextureSize,
-        result.dx, result.dy), 0.0, rtMaxSpriteLod(baseTextureSize, atlas));
     return result;
 }
 

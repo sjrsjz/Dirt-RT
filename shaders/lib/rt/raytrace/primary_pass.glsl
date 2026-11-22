@@ -4,8 +4,7 @@
 // Primary visibility pass and shared surface publication.
 
 #if defined(PRIMARY_GBUFFER_PASS)
-void TracePrimaryGBuffer(uvec2 xy, vec3 ro, vec3 rd,
-        mat4 currentViewProjection) {
+void TracePrimaryGBuffer(uvec2 xy, vec3 ro, vec3 rd) {
     uint eyeMedium = cam.flags & 3u;
     bool inside = eyeMedium != 0u;
     vec4 fogColor = eyeMedium == 2u
@@ -17,24 +16,24 @@ void TracePrimaryGBuffer(uvec2 xy, vec3 ro, vec3 rd,
     material surf = newMaterial(vec3(0.0), vec3(0.0), vec2(0.0),
             vec4(1.0, 0.0, 0.0, 0.0), vec3(0.0));
 
-    vec3 hitPosition, hitDirection;
-    float t = raycast(ro, rd, hitPosition, hitDirection, !inside, false);
+    SurfaceRayPayload hit = traceSurfaceRay(ro, rd);
+    float t = hit.distance;
     if (t < -0.5) {
         fb.t = -1.0;
         fb.absorption = inside ? vec3(0.0) : vec3(1.0);
     } else {
-        vec4 primaryMotion = getPrimarySurfaceMotion(tmp_Payload);
+        vec3 hitPosition = ro + rd * t;
+        vec4 primaryMotion = getPrimarySurfaceMotion(hit);
         fb.surfaceMotion = primaryMotion.xyz;
         fb.motionValid = primaryMotion.w;
 
-        Material surfaceMat = evaluateMaterial(tmp_Payload, ro, rd, 0u);
-        vec3 geomN = payload_unpackGeomNormal(tmp_Payload.data);
+        SurfaceGeometry geometry = loadSurfaceGeometry(hit);
+        Material surfaceMat = evaluateMaterial(hit, geometry, ro, rd, 0u);
+        vec3 geomN = geometry.normal;
         vec3 geometryNormal = faceforward(geomN, geomN, rd);
         vec3 macroNormal = surfaceMat.macroNormal;
-        int blockID;
-        payload_unpackShadow(tmp_Payload.data, blockID);
-        surf = materialFromEvaluated(surfaceMat, blockID);
-        int materialID = getMaxEntMaterialID(tmp_Payload, blockID);
+        surf = materialFromEvaluated(surfaceMat, geometry.blockID);
+        int materialID = getMaxEntMaterialID(geometry);
         markRadianceCacheGeometryHit(xy, hitPosition, geometryNormal);
 
         float surfaceIor = transportIorFromMaterial(surf);
@@ -50,10 +49,11 @@ void TracePrimaryGBuffer(uvec2 xy, vec3 ro, vec3 rd,
 
     writePrimarySurfaceGBuffer(xy, fb, surf, ro);
     if (fb.t > -0.5) {
+        RtCameraMatrices currentCamera = buildRtCameraMatrices(vec2(gl_LaunchSizeEXT.xy));
         vec3 cameraDelta = ro - prevRaytracingCamPos - fb.surfaceMotion;
         prepareSpecularDenoisedSurfaceReprojection(xy, fb.p - ro,
             fb.geometry_n, uint(max(fb.materialID, 0)), cameraDelta,
-            fb.motionValid, rtViewProjection, currentViewProjection);
+            fb.motionValid, rtViewProjection, currentCamera.viewProjection);
     } else {
         writeMaxEntSpecularPreparedSurfaceDenoisedInvalid(xy);
     }

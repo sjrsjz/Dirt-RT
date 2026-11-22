@@ -57,7 +57,6 @@ struct FirstBounceData {
     vec3 specularAlbedo, diffuseAlbedo, transmissionAlbedo;
     vec3 emission_val, light_surf, absorption;
     float t, roughness, n_i, n_o, t2_ior_adjusted, pathRoughness;
-    float reflectionHitDistance;
     vec3 surfaceMotion;
     float motionValid;
     int type, materialID;

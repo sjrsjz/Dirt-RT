@@ -1,19 +1,15 @@
 #ifndef DATA_GLSL
 #define DATA_GLSL
 
+// Vulkanite's 40-byte vertex. Pair its adjacent 32-bit fields at their
+// existing offsets so hot hit shaders can use native 32/64-bit SSBO reads.
 struct Vertex {
-    u16vec4 position;       
-    u8vec4 color;           
-    u16vec2 block_texture;  
-    u16vec2 light_texture;  
-    u16vec2 mid_tex_coord;  
-    i8vec4 tangent;         
-    i8vec3 normal;          
-    uint8_t padA__;         
-    i16vec2 block_id;       
-    i8vec3 mid_block;       
-    uint8_t padB__;         
-}; 
+    uvec2 position;
+    uvec2 colorAndUV;
+    uvec2 lightAndMidUV;
+    uvec2 tangentAndNormal;
+    uvec2 blockAndMidBlock;
+};
 
 struct Quad {
     Vertex vertices[4];

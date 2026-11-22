@@ -43,9 +43,9 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
     for (int i = 0; i < MAX_REFRACTIVE_BOUNCES; i++) {
         result.refrDir = rd_chain;
         float offsetSign = inside_chain ? -1.0 : 1.0;
-        vec3 ro_next, rd_next;
-        float t_next = raycast(ro_chain + departN * offsetSign * 0.00025,
-                rd_chain, ro_next, rd_next, !inside_chain, false);
+        vec3 rayOrigin = ro_chain + departN * offsetSign * 0.00025;
+        SurfaceRayPayload hit = traceSurfaceRay(rayOrigin, rd_chain);
+        float t_next = hit.distance;
 
         if (t_next < -0.5) {
             result.virtualDist = VPROJDIST_SKY;
@@ -54,10 +54,11 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
             break;
         }
 
-        Material hitMat = evaluateMaterial(tmp_Payload, ro_chain, rd_chain,
+        vec3 ro_next = rayOrigin + rd_chain * t_next;
+        SurfaceGeometry geometry = loadSurfaceGeometry(hit);
+        Material hitMat = evaluateMaterial(hit, geometry, rayOrigin, rd_chain,
             uint(baseDepth + 1 + i));
-        int hitBlockID;
-        payload_unpackShadow(tmp_Payload.data, hitBlockID);
+        int hitBlockID = geometry.blockID;
 
         // Extinction belongs to the medium occupied by this segment, never to
         // the material at its terminal hit.
@@ -79,7 +80,7 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
             ? transportIorFromBlock(mediumBlockID) : 1.0;
         result.virtualDist += t_next * n_camera / n_segment;
 
-        vec3 hitGeomN = payload_unpackGeomNormal(tmp_Payload.data);
+        vec3 hitGeomN = geometry.normal;
         hitGeomN = faceforward(hitGeomN, hitGeomN, rd_chain);
 
         if (!isTransmissiveBlock(hitBlockID)) {

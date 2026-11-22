@@ -102,11 +102,11 @@ def audit_sources() -> None:
     assert "primaryGuideMixturePdf(guide, pdfNDF, wi)" in bounces
     assert "pdfNDF, qLiResponse" in bounces
     assert "qLiResponse * (pdfNDF / sampledStrategyPdf)" in bounces
-    assert "reflectionGuide, pdfNDF, sunWi" in trace
+    assert "primaryGuideMixturePdf(guide, pdfNDF, sunWi)" in trace
     assert "pdfNDF * misWeight" in trace
     assert "(f/p)*Li" in output and "(q/p)*Li" in output
     assert "reflectionFirstBsdfWeight" not in trace
-    assert "fb.motionValid, rtViewProjection, currentViewProjection" in primary
+    assert "fb.motionValid, rtViewProjection, currentCamera.viewProjection" in primary
     assert "rtPrevViewProjection =" not in rgen
     assert "publishRtCameraState(currentCamera);" in ray4
     assert "rtPrevViewProjection = rtViewProjection" in camera_state

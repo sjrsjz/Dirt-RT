@@ -28,7 +28,6 @@ FirstBounceData initFirstBounceData(vec3 ro, vec3 rd) {
     fb.n_o = 1.0;
     fb.t2_ior_adjusted = 0.0;
     fb.pathRoughness = 0.0;
-    fb.reflectionHitDistance = 0.0;
     fb.surfaceMotion = vec3(0.0);
     fb.motionValid = 0.0;
     fb.type = -1;
@@ -121,28 +120,14 @@ void loadPrimarySurfaceGBuffer(uvec2 xy, vec3 ro, vec3 primaryRay,
     #endif
 }
 
-void writeDiffuseOutput(uvec2 xy, FirstBounceData fb, vec3 L_indirect,
+void writeDiffuseOutput(uvec2 xy, vec3 direction, vec3 L_indirect,
     MaxEntEncoding direct) {
-    MaxEntEncoding combinedMaxEnt = init_maxent();
-    float mask = 0.0;
-    if (fb.t > -0.5) {
-        L_indirect = clamp(L_indirect, 0.0, GI_CLAMP_MAX);
-        MaxEntEncoding indMaxEnt = radiance_to_maxent(L_indirect, fb.rd_o);
-        indMaxEnt.CoCg += direct.CoCg;
-        indMaxEnt.maxEntY += direct.maxEntY;
-        combinedMaxEnt = indMaxEnt;
-        mask = 1.0;
-    }
+    MaxEntEncoding combinedMaxEnt = radiance_to_maxent(clamp(L_indirect, 0.0, GI_CLAMP_MAX), direction);
+    combinedMaxEnt.CoCg += direct.CoCg;
+    combinedMaxEnt.maxEntY += direct.maxEntY;
     // For one sample sqrt(E[Y²]) = |Y|. Encoded luminance is nonnegative.
     writeDiffuseLightRT(xy, combinedMaxEnt,
         max(combinedMaxEnt.maxEntY.w, 0.0));
-    if (mask > 0.5) {
-        writeDiffuseSurface(xy, fb.macro_n, fb.geometry_n, fb.t,
-            fb.diffuseAlbedo, fb.roughness, fb.surfaceMotion,
-            fb.motionValid);
-    } else {
-        writeDiffuseSurfaceInvalid(xy);
-    }
 }
 
 vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
@@ -162,24 +147,16 @@ vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
     return clamp(incident, vec3(0.0), vec3(32000));
 }
 
-void writeReflectionOutput(uvec2 xy, FirstBounceData fb,
+void writeReflectionOutput(uvec2 xy, vec3 direction, float hitDistance,
         vec3 indirectContribution, vec3 directIncident,
         vec3 directIncidentDirection, vec3 firstQLiResponse, uint virtualNormal) {
-    vec3 refl_R = fb.rd_o;
-    float refl_vprojdist = fb.reflectionHitDistance;
-    SpecularMaxEnt signal = emptySpecularMaxEnt();
-    if (fb.t > -0.5) {
-        vec3 incident = recoverFirstBounceIncidentMeasure(
-            indirectContribution, firstQLiResponse);
-        signal = specularMaxEntFromRgbDirection(incident, refl_R);
-        SpecularMaxEnt directSignal = specularMaxEntFromRgbDirection(
-            clamp(directIncident, vec3(0.0),
-                vec3(32000.0)), directIncidentDirection);
-        signal.maxEntY += directSignal.maxEntY;
-        signal.CoCg += directSignal.CoCg;
-        signal = sanitizeSpecularMaxEnt(signal);
-    }
-    writeReflMaxEntSample(xy, signal, refl_vprojdist, refl_R, virtualNormal);
+    vec3 incident = recoverFirstBounceIncidentMeasure(indirectContribution, firstQLiResponse);
+    SpecularMaxEnt signal = specularMaxEntFromRgbDirection(incident, direction);
+    SpecularMaxEnt directSignal = specularMaxEntFromRgbDirection(
+        clamp(directIncident, vec3(0.0), vec3(32000.0)), directIncidentDirection);
+    signal.maxEntY += directSignal.maxEntY;
+    signal.CoCg += directSignal.CoCg;
+    writeReflMaxEntSample(xy, sanitizeSpecularMaxEnt(signal), hitDistance, direction, virtualNormal);
 }
 
 #if defined(FIRST_LOBE_REFRACTION)

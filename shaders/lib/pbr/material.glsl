@@ -73,6 +73,11 @@ float adhesion(vec3 n, vec3 w, vec3 g, float a) {
         ((1 + sqrt(1 + a2 * tanA * tanA)) * (tanB + t) * t));
 }
 
+float labPbrEmissionStrength(float alpha) {
+    int aChannel = int(alpha * 255.0 + 0.5);
+    return aChannel < 255 ? (float(aChannel) / 254.0) * EMISSION_INTENSITY : 0.0;
+}
+
 Material getMaterial(vec4 albedo, vec4 macroNormal, vec4 specular, mat3 tbn, float wetStrength, float wetness, float skylight, vec3 geometryNormal) {
     Material material;
 
@@ -131,14 +136,7 @@ Material getMaterial(vec4 albedo, vec4 macroNormal, vec4 specular, mat3 tbn, flo
     }
 
     // === Emission === (specular.a)
-    int aChannel = int(specular.a * 255.0 + 0.5);
-    if (aChannel < 255) {
-        // 0~254: emission intensity, linear
-        float emissionRaw = float(aChannel) / 254.0;
-        material.emission = albedo.rgb * emissionRaw * EMISSION_INTENSITY;
-    } else {
-        material.emission = vec3(0.0);
-    }
+    material.emission = albedo.rgb * labPbrEmissionStrength(specular.a);
 
     // === Wetness modulation ===
     float adhesion_ = clamp(adhesion(geometryNormal, vec3(0, -1, 0), vec3(0, -1, 0), material.roughness) + 0.25, 0.0, 1.0);

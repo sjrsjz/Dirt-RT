@@ -3,65 +3,33 @@
 
 // Ray traversal, material decoding and primary-space helpers.
 
-float raycastMin(in vec3 ro, in vec3 rd, out vec3 ro_o, out vec3 rd_o,
-    bool inverse_0, bool isNEE, bool ignoreTransmissive, float tMin, float tMax) {
-    bool inside = !inverse_0;
-    payload_packRayCone(payload.data, rtCurrentConeWidth,
-        rtCurrentConeSpread);
-    payload_packFlags(payload.data, 0.0, inside, false, isNEE,
-        ignoreTransmissive);
-    payload_packShadow(payload.data, vec3(1.0), 0);
-    traceRayEXT(acc, gl_RayFlagsNoneEXT, 0xFF, 0, 0, 0, ro, tMin, rd, tMax, 6);
-    Payload hitPayload = payload;
-    float t = payload_unpackHitDistance(hitPayload.data);
-    if (t >= 0.0 && !isNEE)
-        rtCurrentConeWidth = fma(t, rtCurrentConeSpread,
-            rtCurrentConeWidth);
-    ro_o = t >= 0.0 ? ro + rd * t : vec3(0.0);
-    rd_o = rd;
-    tmp_Payload = hitPayload;
-    return t;
+SurfaceRayPayload traceSurfaceRay(vec3 origin, vec3 direction,
+        float tMin, float tMax, bool skipTransmissive) {
+    surfaceRay.barycentrics = packSurfaceTraceCone(rtCurrentConeWidth,
+        rtCurrentConeSpread, skipTransmissive);
+    uint flags = skipTransmissive ? gl_RayFlagsNoOpaqueEXT : gl_RayFlagsNoneEXT;
+    traceRayEXT(acc, flags, 0xFF, 0, 0, 0, origin, tMin, direction, tMax, 6);
+    if (surfaceRay.distance >= 0.0)
+        rtCurrentConeWidth = fma(surfaceRay.distance, rtCurrentConeSpread, rtCurrentConeWidth);
+    return surfaceRay;
 }
 
-float raycastMin(in vec3 ro, in vec3 rd, out vec3 ro_o, out vec3 rd_o,
-    bool inverse_0, bool isNEE, bool ignoreTransmissive, float tMin) {
-    return raycastMin(ro, rd, ro_o, rd_o, inverse_0, isNEE,
-        ignoreTransmissive, tMin, RT_MAX_TRACE_DISTANCE);
+SurfaceRayPayload traceSurfaceRay(vec3 origin, vec3 direction) {
+    return traceSurfaceRay(origin, direction, 0.0, RT_MAX_TRACE_DISTANCE, false);
 }
 
-float raycastMin(in vec3 ro, in vec3 rd, out vec3 ro_o, out vec3 rd_o,
-    bool inverse_0, bool isNEE, float tMin) {
-    return raycastMin(ro, rd, ro_o, rd_o, inverse_0, isNEE, false,
-        tMin);
-}
-
-float raycast(in vec3 ro, in vec3 rd, out vec3 ro_o, out vec3 rd_o, bool inverse_0, bool isNEE) {
-    return raycastMin(ro, rd, ro_o, rd_o, inverse_0, isNEE, 0.0);
-}
-
-float raycast(in vec3 ro, in vec3 rd, out vec3 ro_o, out vec3 rd_o, bool inverse_0) {
-    return raycast(ro, rd, ro_o, rd_o, inverse_0, false);
-}
-
-float raycastIgnoreTransmissive(in vec3 ro, in vec3 rd,
-        out vec3 ro_o, out vec3 rd_o, bool inverse_0) {
-    return raycastMin(ro, rd, ro_o, rd_o, inverse_0, false, true, 0.0);
-}
-
-vec4 getPrimarySurfaceMotion(Payload hitPayload) {
-    uint instanceIdx, geometryId, primitiveId;
-    payload_unpackQuadIDs(hitPayload.data, instanceIdx, geometryId, primitiveId);
-    if ((instanceIdx & ENTITY_INSTANCE_FLAG) == 0u) {
+vec4 getPrimarySurfaceMotion(SurfaceRayPayload hit) {
+    if ((hit.geometry & ENTITY_INSTANCE_FLAG) == 0u) {
         // w=2 distinguishes static scene geometry from a tracked entity in
         // motion debug views. Temporal passes only test w >= 0.5.
         return vec4(0.0, 0.0, 0.0, 2.0);
     }
 
-    vec2 bary = payload_unpackBarycentrics(hitPayload.data);
+    vec2 bary = hit.barycentrics;
     float w0 = 1.0 - bary.x - bary.y;
-    uint baseVertex = (primitiveId >> 1u) * 4u;
-    uint secondVertex = (primitiveId & 1u) == 0u ? 1u : 2u;
-    uint thirdVertex = (primitiveId & 1u) == 0u ? 2u : 3u;
+    uint baseVertex = (hit.primitive >> 1u) * 4u;
+    uint secondVertex = 1u + (hit.primitive & 1u);
+    uint thirdVertex = secondVertex + 1u;
     vec4 m0 = vec4(entityMotionBuffer.vertices[baseVertex].deltaAndValid);
     vec4 m1 = vec4(entityMotionBuffer.vertices[baseVertex + secondVertex].deltaAndValid);
     vec4 m2 = vec4(entityMotionBuffer.vertices[baseVertex + thirdVertex].deltaAndValid);
@@ -88,125 +56,110 @@ material newMaterial(vec3 Cs, vec3 Cd, vec2 S, vec4 R, vec3 light) {
     return a;
 }
 
-Material evaluateMaterial(Payload pld, vec3 rayOrigin, vec3 rd_i,
-        uint bounce) {
-    // --- Unpack quad data from payload (packed by rchit, no geometryBuffers needed) ---
-    vec2 uv = payload_unpackQuadUV(pld.data);
-    vec4 atlas = payload_unpackAtlasBox(pld.data);
-    vec3 geomN = payload_unpackGeomNormal(pld.data);
-    vec3 tangent = payload_unpackTangent(pld.data);
+struct SurfaceGeometry {
+    vec2 uv;
+    vec4 atlas;
+    mat2 deltaUV;
+    vec3 normal;
+    vec3 tangent;
     vec3 tint;
     float skylight;
-    payload_unpackQuadExtras(pld.data, tint, skylight);
-    bool _inside, handedness, _isNEE;
-    payload_unpackFlags(pld.data, _inside, handedness, _isNEE);
-    float bitangentSign = handedness ? 1.0 : -1.0;
-    uint instanceIdx, entityTextureId, primitiveId;
-    payload_unpackQuadIDs(pld.data, instanceIdx, entityTextureId, primitiveId);
+    float bitangentSign;
+    int blockID;
+    int entityTexture;
+};
 
-    // --- TBN ---
-    // Interpolated/compressed tangents are not guaranteed to remain
-    // perpendicular to the geometric normal.  Gram-Schmidt here prevents the
-    // tangent-space XY terms from pushing a normal map below the surface.
-    tangent = normalize(tangent - geomN * dot(geomN, tangent));
-    // tangent and geomN are now orthonormal, hence their cross is unit length.
-    vec3 bitangent = cross(tangent, geomN) * bitangentSign;
-    mat3 tbn = mat3(tangent, bitangent, geomN);
+SurfaceGeometry loadSurfaceGeometry(SurfaceRayPayload hit) {
+    uint slot = rtGeometrySlot(hit.geometry);
+    uint quadIndex = hit.primitive >> 1u;
+    uint firstCorner = 1u + (hit.primitive & 1u);
+    uint blockTag = RT_QUAD_VERTEX(slot, quadIndex, 0u).blockAndMidBlock.x;
+    vec3 weights = rtHitWeights(hit.barycentrics);
+    mat3x2 uv = rtTriangleUVs(slot, quadIndex, firstCorner);
+    vec3 color0 = unpackUnorm4x8(RT_QUAD_VERTEX(slot, quadIndex, 0u).colorAndUV.x).rgb;
+    vec3 color1 = unpackUnorm4x8(RT_QUAD_VERTEX(slot, quadIndex, firstCorner).colorAndUV.x).rgb;
+    vec3 color2 = unpackUnorm4x8(RT_QUAD_VERTEX(slot, quadIndex, firstCorner + 1u).colorAndUV.x).rgb;
+    vec3 skylight = vec3(RT_QUAD_VERTEX(slot, quadIndex, 0u).lightAndMidUV.x >> 16u,
+        RT_QUAD_VERTEX(slot, quadIndex, firstCorner).lightAndMidUV.x >> 16u,
+        RT_QUAD_VERTEX(slot, quadIndex, firstCorner + 1u).lightAndMidUV.x >> 16u);
 
-    float hitDistance = payload_unpackHitDistance(pld.data);
-    vec3 hitPosition = rayOrigin + rd_i * hitDistance;
-    vec3 gradientU, gradientV;
-    payload_unpackTextureGradients(pld.data, gradientU, gradientV);
-    vec3 texturePlaneNormal = cross(gradientU, gradientV);
-    texturePlaneNormal = dot(texturePlaneNormal, texturePlaneNormal) > 1e-20
-        ? normalize(texturePlaneNormal) : geomN;
-    vec2 sampleUV = uv;
-    vec4 albedoTex;
-    vec4 specularTex;
-    vec4 normalTex;
-    RtTextureFootprint footprint;
-
-    if (entityTextureId != 0u) {
-        uint textureIndex = entityTextureId - 1u;
-        ivec2 textureResolution = textureSize(
-                entityTextures[nonuniformEXT(textureIndex)], 0);
-        vec4 entityAtlas = atlas;
-        if (bounce == 0u) {
-            footprint = rtPrimaryTextureFootprint(textureResolution,
-                entityAtlas, hitPosition, texturePlaneNormal,
-                gradientU, gradientV,
-                vec2(gl_LaunchIDEXT.xy), vec2(gl_LaunchSizeEXT.xy),
-                cam.corners[0], cam.corners[1], cam.corners[2],
-                cam.corners[3], cam.viewInverse, rtTaaJitter(cam.frameId));
-        } else {
-            footprint = rtSecondaryTextureFootprint(textureResolution,
-                entityAtlas, rtCurrentConeWidth, rd_i,
-                texturePlaneNormal, tangent,
-                gradientU, gradientV);
-        }
-        albedoTex = rtSampleAnisotropic(
-            entityTextures[nonuniformEXT(textureIndex)], uv, entityAtlas,
-            textureResolution, footprint, false);
-        specularTex = vec4(0.0, 0.04, 0.0, 1.0);
-        normalTex = vec4(0.5, 0.5, 1.0, 1.0);
-    } else {
-        vec2 localCoord = getRelativeUV(uv, atlas);
-
-        // --- POM — first hit only ---
-        ivec2 textureResolution = textureSize(blockTex, 0);
-        if (bounce == 0u) {
-            footprint = rtPrimaryTextureFootprint(textureResolution,
-                atlas, hitPosition, texturePlaneNormal, gradientU, gradientV,
-                vec2(gl_LaunchIDEXT.xy), vec2(gl_LaunchSizeEXT.xy),
-                cam.corners[0], cam.corners[1], cam.corners[2],
-                cam.corners[3], cam.viewInverse, rtTaaJitter(cam.frameId));
-        } else {
-            footprint = rtSecondaryTextureFootprint(textureResolution,
-                atlas, rtCurrentConeWidth, rd_i,
-                texturePlaneNormal, tangent,
-                gradientU, gradientV);
-        }
-
-        #if POM_ENABLED == 1 && DEBUG_RT_FORCE_GEOMETRY_NORMAL == 0
-        if (bounce == 0u) {
-            sampleUV = computeParallaxUV(blockTexNormal, localCoord, atlas,
-                    rd_i, tbn, footprint.lod);
-        } else {
-            sampleUV = uv;
-        }
-        #else
-        sampleUV = uv;
-        #endif
-
-        albedoTex = rtSampleAnisotropic(blockTex, sampleUV, atlas,
-            textureResolution, footprint, true);
-        specularTex = rtSampleLabPbrSpecular(blockTexSpecular, sampleUV,
-            atlas, textureResolution, footprint);
-        normalTex = rtSampleAnisotropic(blockTexNormal, sampleUV, atlas,
-            textureResolution, footprint, true);
-    }
-
-    albedoTex.rgb = pow(albedoTex.rgb * tint, vec3(2.2));
-
-    Material evaluated = getMaterial(albedoTex, normalTex, specularTex, tbn,
-        wetStrength_global, wetness_global, skylight, geomN);
-    vec3 geometryNormal = faceforward(geomN, geomN, rd_i);
-    #if DEBUG_RT_FORCE_GEOMETRY_NORMAL == 1
-    evaluated.macroNormal = geometryNormal;
-    #else
-    evaluated.macroNormal = constrainMappedNormal(evaluated.macroNormal,
-        geometryNormal, -rd_i);
-    #endif
-    return evaluated;
+    SurfaceGeometry surface;
+    surface.blockID = rtBlockID(blockTag);
+    surface.entityTexture = rtEntityTextureIndex(blockTag);
+    surface.uv = uv * weights;
+    surface.atlas = rtTriangleAtlas(slot, quadIndex, firstCorner, uv, surface.entityTexture >= 0);
+    surface.deltaUV = mat2(uv[1] - uv[0], uv[2] - uv[0]);
+    surface.normal = rtHitNormal(slot, quadIndex, firstCorner, weights);
+    surface.tangent = rtHitTangent(slot, quadIndex, firstCorner, weights);
+    int signByte = bitfieldExtract(int(RT_QUAD_VERTEX(slot, quadIndex, 0u).tangentAndNormal.x), 24, 8);
+    surface.bitangentSign = signByte > 0 ? 1.0 : -1.0;
+    surface.tint = clamp(color0 * weights.x + color1 * weights.y + color2 * weights.z, 0.0, 1.0);
+    surface.skylight = clamp(dot(skylight, weights), 0.0, 1.0);
+    return surface;
 }
 
-// Check if a block is a transmissive/refractive surface.
-// LabPBR standard: translucent blocks are identified by the rendering layer,
-// not by any material channel. In our ray-tracing pipeline we conservatively
-// classify water, glass and ice explicitly for the PSR chain.
-bool isTransmissiveBlock(int blockID) {
-    return blockID == BLOCK_WATER || blockID == BLOCK_GLASS
-        || blockID == BLOCK_ICE;
+RtTextureFootprint surfaceTextureFootprint(SurfaceRayPayload hit, SurfaceGeometry surface,
+        vec3 rayOrigin, vec3 direction, vec3 tangent, uint bounce) {
+    vec3 gradientU, gradientV;
+    rtHitTextureGradients(rtGeometrySlot(hit.geometry), hit.primitive >> 1u, 1u + (hit.primitive & 1u),
+        surface.deltaUV, surface.entityTexture >= 0, gradientU, gradientV);
+    vec3 planeNormal = rtTexturePlaneNormal(gradientU, gradientV, surface.normal);
+    if (bounce == 0u) {
+        return rtPrimaryTextureFootprint(rayOrigin + direction * hit.distance,
+            planeNormal, gradientU, gradientV, vec2(gl_LaunchIDEXT.xy), vec2(gl_LaunchSizeEXT.xy),
+            cam.corners[0], cam.corners[1], cam.corners[2], cam.corners[3],
+            cam.viewInverse, rtTaaJitter(cam.frameId));
+    }
+    return rtSecondaryTextureFootprint(rtCurrentConeWidth, direction, planeNormal,
+        tangent, gradientU, gradientV);
+}
+
+Material evaluateMaterial(SurfaceRayPayload hit, SurfaceGeometry surface,
+        vec3 rayOrigin, vec3 direction, uint bounce) {
+    vec3 normal = surface.normal;
+    // Interpolated tangents can lose orthogonality to the geometric normal.
+    vec3 tangent = normalize(surface.tangent - normal * dot(normal, surface.tangent));
+    mat3 tbn = mat3(tangent, cross(tangent, normal) * surface.bitangentSign, normal);
+    RtTextureFootprint footprint = surfaceTextureFootprint(hit, surface, rayOrigin, direction,
+        tangent, bounce);
+    vec4 albedo, specular, mappedNormal;
+    if (surface.entityTexture >= 0) {
+        int index = surface.entityTexture;
+        ivec2 size = textureSize(entityTextures[nonuniformEXT(index)], 0);
+        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, false);
+        albedo = rtSampleAnisotropic(entityTextures[nonuniformEXT(index)], surface.uv,
+            surface.atlas, size, filterValue, false);
+        specular = vec4(0.0, 0.04, 0.0, 1.0);
+        mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
+    } else {
+        ivec2 size = textureSize(blockTex, 0);
+        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, true);
+        vec2 uv = surface.uv;
+        #if POM_ENABLED == 1 && DEBUG_RT_FORCE_GEOMETRY_NORMAL == 0
+        if (bounce == 0u) {
+            vec2 local = (uv - surface.atlas.xy) / surface.atlas.zw;
+            uv = computeParallaxUV(blockTexNormal, local, surface.atlas, direction, tbn, filterValue.lod);
+        }
+        #endif
+        albedo = rtSampleAnisotropic(blockTex, uv, surface.atlas, size, filterValue, true);
+        specular = rtSampleLabPbrSpecular(blockTexSpecular, uv, surface.atlas, size, filterValue);
+        #if DEBUG_RT_FORCE_GEOMETRY_NORMAL == 1
+        mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
+        #else
+        mappedNormal = rtSampleAnisotropic(blockTexNormal, uv, surface.atlas, size, filterValue, true);
+        #endif
+    }
+
+    albedo.rgb = pow(albedo.rgb * surface.tint, vec3(2.2));
+    Material evaluated = getMaterial(albedo, mappedNormal, specular, tbn,
+        wetStrength_global, wetness_global, surface.skylight, normal);
+    vec3 orientedNormal = faceforward(normal, normal, direction);
+    #if DEBUG_RT_FORCE_GEOMETRY_NORMAL == 1
+    evaluated.macroNormal = orientedNormal;
+    #else
+    evaluated.macroNormal = constrainMappedNormal(evaluated.macroNormal, orientedNormal, -direction);
+    #endif
+    return evaluated;
 }
 
 // Convert Material (from getMaterial) to BSDF material struct
@@ -285,10 +238,7 @@ vec3 evaluateTransmissionAlbedo(material surf) {
     return transportBlockFromMaterial(surf) != 0 ? vec3(1.0) : surf.Cd;
 }
 
-// The compact shadow payload reserves its block-ID byte for four special
-// transport classes, so ordinary blocks arrive as ID 0. MaxEnt still needs a
-// stable discriminator. The atlas rectangle identifies the sampled sprite
-// without another payload slot, SSBO, or image.
+// Identify the sampled sprite using the same precision as existing history.
 uint hashMaxEntMaterialWord(uint x) {
     x ^= x >> 16u;
     x *= 0x7feb352du;
@@ -297,17 +247,14 @@ uint hashMaxEntMaterialWord(uint x) {
     return x ^ (x >> 16u);
 }
 
-int getMaxEntMaterialID(Payload pld, int transportBlockID) {
-    vec4 atlas = payload_unpackAtlasBox(pld.data);
+int getMaxEntMaterialID(SurfaceGeometry surface) {
+    vec4 atlas = vec4(unpackHalf2x16(packHalf2x16(surface.atlas.xy)),
+        unpackHalf2x16(packHalf2x16(surface.atlas.zw)));
     uvec4 a = floatBitsToUint(atlas);
     uint h = hashMaxEntMaterialWord(a.x ^ (a.y * 0x9e3779b9u));
     h = hashMaxEntMaterialWord(h ^ a.z ^ (a.w * 0x85ebca6bu));
 
-    uint transportClass = transportBlockID == BLOCK_WATER ? 1u
-        : (transportBlockID == BLOCK_GLASS ? 2u
-        : (transportBlockID == BLOCK_PORTAL ? 3u
-        : (transportBlockID == BLOCK_ICE ? 4u : 0u)));
-    h = hashMaxEntMaterialWord(h ^ (transportClass * 0x27d4eb2du));
+    h = hashMaxEntMaterialWord(h ^ (rtTransportClass(surface.blockID) * 0x27d4eb2du));
     return int(h & 0xffffu);
 }
 

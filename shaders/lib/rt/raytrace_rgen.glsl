@@ -1,7 +1,6 @@
 // #version 460 core is declared by each enclosing rayN.rgen entry. ray0 owns
 // primary visibility and ray1..ray3 own the first lobes.
 // This orchestration file is never compiled alone.
-#extension GL_EXT_ray_query : enable
 #extension GL_EXT_buffer_reference : enable
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
 #extension GL_EXT_ray_tracing : enable
@@ -15,8 +14,7 @@
 
 #include "/lib/rt/payload.glsl"
 #include "/lib/rt/volume_extinction.glsl"
-#define FRAGMENT_INFO_NO_PRIMITIVE
-#include "/lib/rt/fragment_info.glsl"
+#include "/lib/rt/hit_footprint.glsl"
 #include "/lib/common/bicubic.glsl"
 // constants.glsl includes settings.glsl — must precede pom.glsl for option overrides
 #include "/lib/constants.glsl"
@@ -60,11 +58,14 @@ layout(binding = 3) uniform sampler2D blockTex;
 layout(binding = 4) uniform sampler2D blockTexNormal;
 layout(binding = 5) uniform sampler2D blockTexSpecular;
 layout(binding = 6) uniform sampler2D entityTextures[256];
-layout(location = 6) rayPayloadEXT Payload payload;
+layout(location = 6) rayPayloadEXT SurfaceRayPayload surfaceRay;
+
+#if defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION) || defined(RADIANCE_CACHE_TRACE)
+#define DIRT_RT_TRACE_SUN
+layout(location = 7) rayPayloadEXT SunShadowPayload sunShadowRay;
+#endif
 
 #include "/lib/rt/blue_noise.glsl"
-
-#define ENTITY_INSTANCE_FLAG 0x800000u
 
 struct EntityMotionVertex {
     f16vec4 deltaAndValid;
@@ -77,12 +78,6 @@ layout(std430, set = 0, binding = 2, scalar) readonly buffer EntityMotionBuffer 
 bool isDarkened = false;
 float rtCurrentConeWidth = 0.0;
 float rtCurrentConeSpread = 0.0;
-mat3 rtCurrentRayDirectionsLocal;
-mat4 rtCurrentViewProjectionLocal;
-
-// Shared payload and feature modules. Keep this order: later modules use
-// types and helpers declared by the modules before them.
-Payload tmp_Payload;
 
 #include "/lib/rt/raytrace/scene.glsl"
 #include "/lib/rt/raytrace/transport.glsl"
@@ -133,12 +128,6 @@ void main() {
 
     vec2 px = vec2(gl_LaunchIDEXT.xy);
     vec2 taaJitter = rtTaaJitter(cam.frameId);
-    #if defined(PRIMARY_GBUFFER_PASS) || defined(FIRST_LOBE_DIFFUSE)
-    RtCameraMatrices currentCamera = buildRtCameraMatrices(
-        vec2(gl_LaunchSizeEXT.xy));
-    rtCurrentRayDirectionsLocal = currentCamera.rayDirections;
-    rtCurrentViewProjectionLocal = currentCamera.viewProjection;
-    #endif
     vec3 origin = cam.viewInverse[3].xyz;
     vec3 direction = rtCameraRayDirection(px + taaJitter, vec2(gl_LaunchSizeEXT.xy),
         cam.corners[0], cam.corners[1], cam.corners[2], cam.corners[3], cam.viewInverse);
@@ -168,8 +157,7 @@ void main() {
 
     setSkyVars(currentWorldType);
     #if defined(PRIMARY_GBUFFER_PASS)
-    TracePrimaryGBuffer(pixel, origin, direction,
-        rtCurrentViewProjectionLocal);
+    TracePrimaryGBuffer(pixel, origin, direction);
     #elif defined(FIRST_LOBE_REFRACTION)
     TraceRefractionPSR(pixel, origin, direction);
     #else

@@ -29,6 +29,23 @@ void markRadianceCacheGeometryHit(uvec2 pixel, vec3 hitPosition,
 // NEE: Direct Sunlight
 // ===========================================================================
 
+#ifdef DIRT_RT_TRACE_SUN
+bool traceSunVisibility(vec3 origin, vec3 direction, bool inside, out vec3 transmittance) {
+    sunShadowRay.cone = vec2(rtCurrentConeWidth, rtCurrentConeSpread);
+    sunShadowRay.state = packSunShadowState(0.0, inside);
+    sunShadowRay.transmission = packSunShadowTransmission(vec3(1.0), 0);
+    // Group 1 performs coverage and dielectric transmission. Any accepted
+    // intersection blocks the disc, so surface shading can be skipped.
+    const uint flags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT;
+    traceRayEXT(acc, flags, 0xFF, 1, 0, 1, origin, 0.0, direction, RT_MAX_TRACE_DISTANCE, 7);
+    if ((sunShadowRay.state & RT_SHADOW_MISSED) == 0u) {
+        transmittance = vec3(0.0);
+        return false;
+    }
+    transmittance = unpackUnorm4x8(sunShadowRay.transmission).rgb;
+    return true;
+}
+
 bool sampleDirectSun(vec3 ro, vec3 geometryNormal, vec3 shadingNormal,
     vec3 lightDir, bool inside, vec2 xi,
     out vec3 wi, out vec3 Li, out float lightPdf) {
@@ -49,15 +66,16 @@ bool sampleDirectSun(vec3 ro, vec3 geometryNormal, vec3 shadingNormal,
             || dot(wi, shadingNormal) <= 0.0) return false;
 
     ro += (dot(lightDir, geometryNormal) > 0.15 ? lightDir : geometryNormal) * 0.001;
+    #ifdef ATMOSPHERE_LUT
+    if (useAtmosphereLut && wi.y < atmosphereHorizon(atmosphereAltitude(ro.y))) return false;
+    #endif
 
-    vec3 ro_o, rd_o;
-    float t = raycast(ro, wi, ro_o, rd_o, !inside, true);
-    if (t > -0.5) return false;
+    vec3 transmittance;
+    if (!traceSunVisibility(ro, wi, inside, transmittance)) return false;
 
     // NEE owns only the solar disc. Atmospheric scattering remains in the
     // BSDF-sampled no-disc environment and is therefore never double counted.
-    Li = sampleSkySunDisc(ro.y, wi, lightDir).xyz
-            * payload_unpackShadow(tmp_Payload.data);
+    Li = sampleSkySunDisc(ro.y, wi, lightDir).xyz * transmittance;
     return !any(isnan(Li)) && !any(isinf(Li));
 }
 
@@ -104,6 +122,7 @@ vec3 evalDirectDiffuseIncident(vec3 ro, vec3 geometryNormal,
     return evalDirectDiffuse(ro, geometryNormal, shadingNormal, vec3(1.0),
         rd_i, lightDir, inside);
 }
+#endif // DIRT_RT_TRACE_SUN
 
 vec3 misLightContribution(
     vec3 fTimesNoL, vec3 Li, float lightPdf, float bsdfStrategyPdf

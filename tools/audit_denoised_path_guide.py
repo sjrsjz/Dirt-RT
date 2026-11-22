@@ -19,11 +19,11 @@ def main():
         assert 'temporal_confidence.glsl' not in text, name
     props = source['shaders.properties']
     groups = re.search(r'^rt.groups = (.+)$', props, re.M)[1].split()
-    assert groups == ['0', '1', '1', '1', '2', '3']
-    assert sorted(p.name for p in shaders.glob('ray*.rgen')) == [f'ray{i}.rgen' for i in range(6)]
+    assert groups == ['0', '1', '1', '1', '2', '3', '3']
+    assert sorted(p.name for p in shaders.glob('ray*.rgen')) == [f'ray{i}.rgen' for i in range(len(groups))]
     assert 'radiance_cache.glsl' in source['ray4.rgen']
     assert 'radiance_cache_rgen.glsl' in source['ray5.rgen']
-    for i in range(6):
+    for i in range(len(groups)):
         for stage in ('rahit', 'rchit', 'rmiss'):
             assert (shaders/f'ray{i}_0.{stage}').exists()
     buf = source['denoiser/buffers/diffuse_buffer.glsl']
@@ -62,11 +62,12 @@ def main():
     # Daytime stays on the canonical complementary MIS pair.
     trace = source['lib/rt/raytrace/path_trace.glsl']
     assert 'cam.frameId, rtViewProjection' in trace
-    assert trace.count('float misWeight = balanceHeuristic(lightPdf, proposalPdf);') == 2
+    assert 'float misWeight = balanceHeuristic(lightPdf, proposalPdf);' in trace
+    assert 'float misWeight = balanceHeuristic(lightPdf, proposalPdf);' in source['lib/rt/raytrace/lighting.glsl']
     assert 'balanceHeuristic(lastBsdfStrategyPdf, lightPdf)' in trace
-    assert 'lastNeeCompatible = !isDarkened && firstHasSunNee;' in trace
-    assert 'writeDiffuseOutput(' in trace and 'L_direct_0_dir, ro' in trace
-    print(json.dumps(dict(rt_stages=6, diffuse_layers=len(layers),
+    assert 'lastNeeCompatible = !isDarkened && canSampleSun;' in trace
+    assert 'writeDiffuseOutput(xy, firstScatterDirection, L_indirect, primaryDirect)' in trace
+    print(json.dumps(dict(rt_stages=len(groups), diffuse_layers=len(layers),
                          bytes_per_pixel=16 * len(layers), packed_cases=10000,
                          obsolete_pg_symbols=0, scope='CPU packing and source contract; no GPU execution'), indent=2))
 

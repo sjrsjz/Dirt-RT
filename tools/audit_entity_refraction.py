@@ -118,15 +118,16 @@ def source_contracts():
     buf = read('denoiser/buffers/diffuse_buffer.glsl')
     assert 'floatBitsToUint(distance)' in buf
     assert 'surface.x >> 16u' in buf and 'surface.w == primary.w' in buf
-    for file in ('lib/rt/raytrace_rgen.glsl', 'lib/rt/raytrace/gbuffer_io.glsl'):
+    for file in ('lib/rt/raytrace_rgen.glsl', 'lib/rt/raytrace/path_trace.glsl'):
         assert 'writeDiffuseSurfaceInvalid(' in read(file)
     prepare = read('denoiser/passes/prepare.glsl')
     assert 'addr(DIF_N_SURFACE, pixel)' in prepare and 'primary.w' in prepare
     temporal = read('denoiser/passes/temporal.glsl')
     assert 'readDiffuseGeometryNormal(pixel)' in temporal
-    for stage in ('rahit', 'rchit'):
-        assert 'getEntityTextureBox(quad)' in read('lib/rt/raytrace_'+stage+'.glsl')
-    assert 'vec4 entityAtlas = atlas;' in read('lib/rt/raytrace/scene.glsl')
+    geometry = read('lib/rt/geometry_access.glsl')
+    assert 'uint otherCorner = firstCorner == 1u ? 3u : 1u;' in geometry
+    assert 'rtTriangleAtlas(slot, quadIndex, firstCorner, uv, entity)' in read('lib/rt/hit_coverage.glsl')
+    assert 'rtTriangleAtlas(slot, quadIndex, firstCorner, uv, surface.entityTexture >= 0)' in read('lib/rt/raytrace/scene.glsl')
     assert 'rtEntitySafeLod(baseTextureSize, atlas)' in read('lib/rt/mipmap.glsl')
     psr = read('post/composite_lighting.glsl')
     resolve = read('post/resolve_refraction.glsl')

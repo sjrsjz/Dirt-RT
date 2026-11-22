@@ -60,13 +60,11 @@ for signature in ('float primaryGuideMixturePdf(', 'bool sampleScreenGuide(',
 source += function('shaders/lib/rt/raytrace/bounces.glsl', 'void handleFirstBounce_Diffuse(')
 source += '''
 uniform float auditCosRadius;
-struct Payload {uvec4 data;};
-Payload tmp_Payload;
-float raycast(vec3 o, vec3 d, out vec3 hit, out vec3 next, bool inside, bool shadow) {
-    hit=o; next=d; return -1.0;
+#undef ATMOSPHERE_LUT
+bool traceSunVisibility(vec3 origin, vec3 direction, bool inside, out vec3 transmittance) {
+    transmittance=vec3(1); return true;
 }
 vec4 sampleSkySunDisc(float altitude, vec3 direction, vec3 lightDir) {return vec4(1);}
-vec3 payload_unpackShadow(uvec4 data) {return vec3(1);}
 '''
 for sig in ['float balanceHeuristic(', 'float sunSolidAngle(', 'float sunDirectionPdf(']:
     source += function('shaders/lib/rt/raytrace/bsdf.glsl',sig).replace('cosD_S','auditCosRadius')

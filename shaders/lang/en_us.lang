@@ -23,7 +23,7 @@ screen.DEBUG = Debug
 option.RAY_BOUNCES = Ray Bounces
 option.RAY_BOUNCES.comment = Maximum surfaces visited by each camera path. More bounces preserve deep indirect light and transmission at a direct GPU cost.
 option.TERRAIN_LIGHT_BVH = Terrain Light BVH
-option.TERRAIN_LIGHT_BVH.comment = Importance sample emissive terrain for primary diffuse lighting. Requires Vulkanite LightBVH support.
+option.TERRAIN_LIGHT_BVH.comment = Samples emissive terrain for primary diffuse lighting and eligible first reflection hits. Requires LightBVH support in Vulkanite.
 
 option.PATH_GUIDING_STRENGTH = Path Guiding Strength
 option.PATH_GUIDING_STRENGTH.comment = MaxEnt guiding strength for diffuse paths and the total MaxEnt+RIS guided probability for radiance-cache probes. Cache probes always retain at least 10% uniform-sphere sampling. Higher values can converge faster in stable scenes; excessive values can increase lag or variance after lighting changes.
@@ -33,6 +33,7 @@ option.SPECULAR_PATH_GUIDING_STRENGTH.comment = Mixes the previous final denoise
 
 option.SUN_PATH_ROTATION = Sun Path Rotation
 option.SUN_PATH_ROTATION.comment = Tilts the apparent sun and moon path around the world X axis like latitude. This changes lighting direction, not day length. 30° is the spring clear-sky calibration reference for the atmosphere.
+suffix.SUN_PATH_ROTATION = °
 
 option.ATMOSPHERE_LUT = Real-Time Atmosphere LUTs
 option.ATMOSPHERE_LUT.comment = Enables Rayleigh and Mie scattering, ozone absorption, and aerial perspective in the Overworld. Turning this off restores the analytic sky.
@@ -43,6 +44,7 @@ option.VOLUMETRIC_FOG_EXTINCTION = Fog Extinction
 option.VOLUMETRIC_FOG_EXTINCTION.comment = Clear-weather extinction per block at or below sea level. Rain raises the fog density.
 option.VOLUMETRIC_FOG_DISTANCE = Fog Distance
 option.VOLUMETRIC_FOG_DISTANCE.comment = Maximum distance in blocks along the camera ray for local fog integration.
+suffix.VOLUMETRIC_FOG_DISTANCE = \ blocks
 
 option.END_SKYBOX = End Skybox
 option.END_SKYBOX.comment = Selects the custom rune-ring and nebula sky in the End. Disabling it uses the cheaper atmospheric fallback.
@@ -50,7 +52,7 @@ value.END_SKYBOX.1 = Rune Rings + Nebula
 value.END_SKYBOX.0 = Atmospheric Scatter
 
 option.FIREFLY_SUPPRESSION_MULTIPLIER = Firefly Suppression
-option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = Per-sample brightness cap multiplier (× average exposure). Lower values clamp bright outlier samples more aggressively, reducing fireflies but potentially darkening specular highlights.
+option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = Caps bright contributions from later path bounces in exposure-relative units. Lower values suppress fireflies more strongly and can dim bright indirect lighting.
 
 option.GI_CLAMP_MAX = GI Hard Clamp
 option.GI_CLAMP_MAX.comment = Hard ceiling on indirect lighting (per-channel) before MaxEnt encoding. Prevents individual path outliers from destabilising the light-field history. Higher values give more headroom for bright indirect light; lower values suppress extreme fireflies more aggressively.
@@ -75,6 +77,10 @@ value.DIFFUSE_CLOSURE_COMPARE.1 = On
 
 option.DIFFUSE_CLOSURE_COMPARE_SPLIT = Comparison Split
 option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = Horizontal position of the sphere/hemisphere boundary. 0 shows only hemisphere; 1 shows only sphere.
+
+option.EMISSION_INTENSITY = Emission Intensity
+option.EMISSION_INTENSITY.comment = Multiplies the light emitted by materials with LabPBR emission data.
+suffix.EMISSION_INTENSITY = ×
 
 option.REFRACTIVE_INDEX = Water IOR
 option.REFRACTIVE_INDEX.comment = Index of refraction used only by water. Higher values bend transmitted rays more strongly and increase grazing reflection.
@@ -130,6 +136,7 @@ option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = First path bounce allowed to 
 
 option.VOXEL_SIZE = Cache Voxel Size
 option.VOXEL_SIZE.comment = Edge length of a single radiance-cache voxel in world units. Smaller voxels increase spatial precision and capture finer lighting detail, but require more bricks and memory to cover the same volume.
+suffix.VOXEL_SIZE = \ blocks
 
 option.RADIANCE_CACHE_MAX_HIST = Cache RIS Max M
 option.RADIANCE_CACHE_MAX_HIST.comment = Maximum effective candidate count retained by each voxel's temporal RIS reservoir. Higher values reuse important bright samples longer; lower values react faster when lighting or geometry changes.
@@ -154,6 +161,7 @@ option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE.comment = Scales the depth half-exten
 
 option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = Diffuse Reprojection Radius
 option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS.comment = Diffuse temporal footprint radius in pixels. Larger values accept wider path reprojection motion.
+suffix.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = \ px
 
 # ===========================================================================
 # MaxEnt Specular Temporal
@@ -166,6 +174,7 @@ option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = Portion of the GGX lobe 
 
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = Specular Reprojection Radius
 option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = Specular temporal footprint radius in pixels. Larger values accept wider reflection reprojection motion.
+suffix.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = \ px
 
 # ===========================================================================
 # Bloom
@@ -183,23 +192,26 @@ option.BLOOM_CHROMATIC_SCATTER.comment = Sets the small-particle Rayleigh fracti
 # ===========================================================================
 # Exposure & Display
 # ===========================================================================
-option.DISPLAY_MAX_LUMINANCE = Display Peak Luminance
-option.DISPLAY_MAX_LUMINANCE.comment = Approximate display peak brightness in nits, used to scale HDR exposure. Set this near the sustained peak brightness of your display.
+option.DISPLAY_MAX_LUMINANCE = Exposure Peak Reference
+option.DISPLAY_MAX_LUMINANCE.comment = Brightness reference for automatic exposure. Higher values lower the target exposure. Set the native HDR output peak in HDR Mod's F9 menu.
+suffix.DISPLAY_MAX_LUMINANCE = \ nits
 
-option.DISPLAY_PAPER_WHITE_LUMINANCE = sRGB Paper White Luminance
-option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = Target brightness of ordinary diffuse white relative to the display range. Lower values leave more highlight headroom and make exposure appear brighter.
+option.DISPLAY_PAPER_WHITE_LUMINANCE = sRGB Exposure Target
+option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = Target sRGB brightness for the metered scene. Higher values raise the target exposure. Set native HDR paper white in HDR Mod's F9 menu.
 
 option.AUTO_EXPOSURE_OUTLIER_TOLERANCE = Auto-Exposure Outlier Tolerance
 option.AUTO_EXPOSURE_OUTLIER_TOLERANCE.comment = Controls the width of soft outlier weighting in log-luminance space. Lower values reject isolated bright and dark samples more aggressively; higher values let them influence exposure more strongly.
 
-option.EXPOSURE_CURVE_K = Exposure Curve
-option.EXPOSURE_CURVE_K.comment = Compresses highlights before tone mapping. Zero disables the curve; higher values retain more bright detail but reduce highlight contrast.
+option.EXPOSURE_CURVE_K = Exposure Shadow Toe
+option.EXPOSURE_CURVE_K.comment = Shapes the low-luminance response before tone mapping. Zero disables the toe. Higher values deepen shadows at a fixed exposure.
 
 option.PUPIL_MIN_DIAMETER_MM = Minimum Pupil Diameter
 option.PUPIL_MIN_DIAMETER_MM.comment = Smallest pupil diameter in bright conditions, in millimetres. It limits fast optical adaptation; slower retinal/neural adaptation still supplies the remaining exposure range, so this is not used as a total-exposure floor. A typical adult range is approximately 2–4 mm.
+suffix.PUPIL_MIN_DIAMETER_MM = \ mm
 
 option.PUPIL_MAX_DIAMETER_MM = Maximum Pupil Diameter
 option.PUPIL_MAX_DIAMETER_MM.comment = Largest pupil diameter in dark conditions, in millimetres. It limits fast optical adaptation while slower retinal/neural adaptation continues in dark scenes. A typical adult range is approximately 6–8 mm; a 4 mm pupil represents 1x optical exposure.
+suffix.PUPIL_MAX_DIAMETER_MM = \ mm
 
 # ===========================================================================
 # Advanced
@@ -267,9 +279,15 @@ option.MOMENT_HISTORY_CAP.comment = Effective sample limit used while calculatin
 option.MOMENT_FAST_RESPONSE = Fast Light Response
 option.MOMENT_FAST_RESPONSE.comment = Compare the filtered current 4x4 probe with aggregated reprojected history.
 option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
+option.MOMENT_DIFFUSE_LAMBDA.comment = Sensitivity of the diffuse lighting-change detector relative to estimated noise. Higher values give the current frame more weight when lighting changes. Zero disables the diffuse fast response.
 option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
+option.MOMENT_SPECULAR_LAMBDA.comment = Base sensitivity of the reflection lighting-change detector. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
 option.MOMENT_PROBE_RADIUS = Response Probe Radius
+option.MOMENT_PROBE_RADIUS.comment = Scales the low-resolution sampling radius used to compare current and historical lighting. Higher values gather from a wider area.
+suffix.MOMENT_PROBE_RADIUS = ×
 option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
+option.MOMENT_ROUGHNESS_GATE.comment = Higher values reduce the weight of samples with different roughness during specular history comparison and spatial filtering. Zero removes the roughness penalty.
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = Specular Denoiser Roughness Floor
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = Minimum perceptual roughness for the specular denoiser guide, including probe aggregation and spatial filtering. Temporal reprojection reads the material roughness.
 option.MOMENT_SPECULAR_RESPONSE_CURVE = Specular Response Roughness Curve
+option.MOMENT_SPECULAR_RESPONSE_CURVE.comment = Adjusts the specular fast-response strength using the aggregated GGX roughness of each probe. Sharper reflections respond more strongly to lighting changes.

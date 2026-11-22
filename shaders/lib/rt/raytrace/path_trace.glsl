@@ -28,206 +28,141 @@ void updatePathMedium(material boundarySurface, bool nowInside,
     }
 }
 
-void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
-    // === SETUP ===
+void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     uint isEyeInWater = cam.flags & 3u;
-    uvec2 xy = coord;
-    bool originalInside = isEyeInWater != 0;
-    bool inside = originalInside;
+    bool inside = isEyeInWater != 0u;
     int activeMediumBlockID = isEyeInWater == 1u ? BLOCK_WATER : 0;
     vec3 activeMediumTint = vec3(1.0);
     float activeMediumExtinctionWeight = 0.0;
+    vec4 fogColor = isEyeInWater == 2u
+        ? vec4(0.0, 0.05, 0.075, 0.1) * 5.0 : vec4(0.0, 0.325, 0.295, 0.3);
+    vec3 globalEmission = isEyeInWater == 2u ? vec3(1.0, 0.25, 0.05) * 10.0 : vec3(0.0);
 
-    vec3 ro_i = ro;
-    vec3 rd_i = rd;
-
-    vec3 throughput = vec3(1.0);
+    vec3 ro_i, rd_i, throughput;
     vec3 L_indirect = vec3(0.0);
-    vec3 L_direct_0 = vec3(0.0);
-    vec3 L_direct_0_dir = -lightDir;
-    vec3 L_direct_0_incident = vec3(0.0);
+    vec3 firstScatterDirection;
+    float cascadedRoughness2;
+    float lastBsdfStrategyPdf;
+    bool lastBsdfDelta;
+    bool lastNeeCompatible;
     #ifdef TERRAIN_LIGHT_BVH
     bool lastTerrainNee = false;
     vec3 terrainGeometryNormal = vec3(0.0);
     vec3 terrainSamplingNormal = vec3(0.0);
     #endif
-    #if defined(FIRST_LOBE_DIFFUSE) && defined(TERRAIN_LIGHT_BVH)
-    MaxEntEncoding terrainDirect = init_maxent();
-    #endif
-    vec3 reflectionFirstQLiResponse = vec3(1.0);
-    #if defined(FIRST_LOBE_REFLECTION)
-    uint reflectionVirtualNormal = 0u;
-    #endif
-    GuideInfo reflectionGuide = emptyGuideInfo();
-    GuideInfo diffuseGuide = emptyGuideInfo();
-    vec2 firstReflectionXi = vec2(0.5);
-    float cascadedRoughness2 = 0.0;
-    // Sampling metadata for MIS if the current continuation ray reaches the
-    // solar disc. Delta/refraction events have no competing sun-NEE strategy.
-    float lastBsdfStrategyPdf = 0.0;
-    bool lastBsdfDelta = false;
-    bool lastNeeCompatible = false;
-
-    vec4 fogColor = (isEyeInWater == 2u) ? vec4(0, 0.05, 0.075, 0.1) * 5.0 : vec4(0, 0.325, 0.295, 0.3);
-    vec3 globalEmission = (isEyeInWater == 2u) ? vec3(1, 0.25, 0.05) * 10.0 : vec3(0);
-
-    float fireflyCap = FIREFLY_SUPPRESSION_MULTIPLIER * div_avgExposure;
-
-    FirstBounceData fb = initFirstBounceData(ro, rd);
-
-    // ===== FIRST BOUNCE =====
-    material surf;
-    loadPrimarySurfaceGBuffer(xy, ro, rd, fb, surf);
 
     #if defined(FIRST_LOBE_DIFFUSE)
-    // The denoised diffuse domain represents the opaque scene behind primary
-    // water/glass/ice. PSR can therefore reproject its terminal hit directly into
-    // this buffer without running a separate refraction denoiser.
-    if (fb.t > -0.5 && surf.S.y > 1e-4) {
-        vec3 backgroundRay = fb.rd_i;
-        vec3 backgroundHit, backgroundDirection;
-        rtCurrentConeWidth = 0.0;
-        float backgroundT = raycastIgnoreTransmissive(ro, backgroundRay,
-            backgroundHit, backgroundDirection, !originalInside);
-
-        if (backgroundT < -0.5) {
-            fb = initFirstBounceData(ro, backgroundRay);
-            surf = newMaterial(vec3(0.0), vec3(0.0), vec2(0.0),
-                vec4(1.0, 0.0, 0.0, 0.0), vec3(0.0));
-        } else {
-            vec4 backgroundMotion = getPrimarySurfaceMotion(tmp_Payload);
-            Material backgroundMat = evaluateMaterial(tmp_Payload, ro,
-                backgroundRay, 0u);
-            vec3 rawGeometryNormal =
-                payload_unpackGeomNormal(tmp_Payload.data);
-            vec3 backgroundGeometryNormal = faceforward(rawGeometryNormal,
-                rawGeometryNormal, backgroundRay);
-            int backgroundBlockID;
-            payload_unpackShadow(tmp_Payload.data, backgroundBlockID);
-            surf = materialFromEvaluated(backgroundMat, backgroundBlockID);
-            int backgroundMaterialID = getMaxEntMaterialID(tmp_Payload,
-                backgroundBlockID);
-            markRadianceCacheGeometryHit(xy, backgroundHit,
-                backgroundGeometryNormal);
-
-            float backgroundNI = originalInside ? REFRACTIVE_INDEX : 1.0;
-            MediumResult backgroundMedium = evalMedium(backgroundT,
-                backgroundRay, ro.y, originalInside,
-                activeMediumBlockID, activeMediumTint,
-                activeMediumExtinctionWeight, fogColor, globalEmission);
-            recordFirstBounceGBuffer(backgroundHit, ro,
-                backgroundMat.macroNormal, backgroundGeometryNormal,
-                backgroundMat.macroNormal, surf, backgroundMaterialID,
-                backgroundRay, backgroundRay, backgroundT, backgroundNI,
-                backgroundNI, -1, backgroundMedium.emission,
-                backgroundMedium.absorption, fb);
-            fb.surfaceMotion = backgroundMotion.xyz;
-            fb.motionValid = backgroundMotion.w;
-        }
-    }
+    MaxEntEncoding primaryDirect = init_maxent();
+    #else
+    vec3 primaryGeometryNormal, primaryMacroNormal;
+    vec3 primaryDirectIncident = vec3(0.0);
+    vec3 primaryDirectDirection = -lightDir;
+    vec3 firstQLiResponse;
+    float reflectionHitDistance = 0.0;
+    uint reflectionVirtualNormal = 0u;
     #endif
 
-    rtCurrentConeWidth = max(fb.t, 0.0) * rtCurrentConeSpread;
-    vec3 ro_o = fb.p;
-    vec3 rd_o = fb.rd_i;
+    {
+        FirstBounceData fb;
+        material surf;
+        loadPrimarySurfaceGBuffer(xy, ro, rd, fb, surf);
 
-    if (fb.t < -0.5) {
-        throughput = vec3(0.0);
         #if defined(FIRST_LOBE_DIFFUSE)
-        invalidatePreparedDiffuseHistory(xy, cam.frameId);
+        // PSR reprojects into an opaque diffuse domain behind the primary interface.
+        if (fb.t > -0.5 && surf.S.y > 1e-4) {
+            vec3 backgroundRay = fb.rd_i;
+            rtCurrentConeWidth = 0.0;
+            SurfaceRayPayload hit = traceSurfaceRay(ro, backgroundRay, 0.0, RT_MAX_TRACE_DISTANCE, true);
+            if (hit.distance < -0.5) {
+                fb.t = -1.0;
+            } else {
+                vec3 backgroundHit = ro + backgroundRay * hit.distance;
+                vec4 motion = getPrimarySurfaceMotion(hit);
+                SurfaceGeometry geometry = loadSurfaceGeometry(hit);
+                Material backgroundMat = evaluateMaterial(hit, geometry, ro, backgroundRay, 0u);
+                vec3 backgroundNormal = faceforward(geometry.normal, geometry.normal, backgroundRay);
+                surf = materialFromEvaluated(backgroundMat, geometry.blockID);
+                markRadianceCacheGeometryHit(xy, backgroundHit, backgroundNormal);
+
+                fb.p = backgroundHit;
+                fb.t = hit.distance;
+                fb.macro_n = backgroundMat.macroNormal;
+                fb.geometry_n = backgroundNormal;
+                fb.roughness = surf.R.x;
+                fb.diffuseAlbedo = evaluateDiffuseAlbedo(surf, backgroundRay, fb.macro_n);
+                fb.surfaceMotion = motion.xyz;
+                fb.motionValid = motion.w;
+            }
+        }
         #endif
-    } else {
+
+        if (fb.t < -0.5) {
+            #if defined(FIRST_LOBE_DIFFUSE)
+            writeDiffuseLightRT(xy, init_maxent(), 0.0);
+            writeDiffuseSurfaceInvalid(xy);
+            invalidatePreparedDiffuseHistory(xy, cam.frameId);
+            #else
+            writeReflMaxEntSample(xy, emptySpecularMaxEnt(), 0.0, rd, 0u);
+            #endif
+            return;
+        }
+
+        rtCurrentConeWidth = fb.t * rtCurrentConeSpread;
         vec3 geometryNormal = fb.geometry_n;
         vec3 macroNormal = fb.macro_n;
         float surfaceIor = transportIorFromMaterial(surf);
-        float n_i = inside ? surfaceIor : 1.0;
-        float n_o = inside ? 1.0 : surfaceIor;
-        float rs = n_i / n_o;
-        LobeProbs lobes = computeLobeProbs(surf, fb.rd_i, macroNormal, rs);
+        float eta = inside ? surfaceIor : 1.0 / surfaceIor;
+        GuideInfo guide = emptyGuideInfo();
         #if defined(FIRST_LOBE_DIFFUSE)
-        // The diffuse continuation never consumes a GGX micro-normal.
-        vec3 microNormal = macroNormal;
-        #elif defined(FIRST_LOBE_REFLECTION)
-        firstReflectionXi = rtBlueNoise2D(xy, 0u);
-        if (!isDeltaSpecular(surf.R.x)) {
-            reflectionGuide = computeSpecularMaxEntGuide(
-                xy, geometryNormal, SPECULAR_PATH_GUIDING_STRENGTH);
-        }
-        vec3 microNormal = macroNormal;
-        #endif
-
-        vec3 bsdf_weight = vec3(0.0);
-        vec3 next_rd = fb.rd_i;
-        int current_type = -1;
-        #if defined(FIRST_LOBE_REFLECTION)
-        current_type = REFLECTION;
-        bool firstDelta;
-        handleFirstBounce_Reflection(fb.rd_i, macroNormal,
-            geometryNormal, microNormal, surf, rs, reflectionGuide,
-            firstReflectionXi, bsdf_weight, next_rd,
-            reflectionFirstQLiResponse, lastBsdfStrategyPdf, firstDelta);
-        lastBsdfDelta = firstDelta;
-        #else
-        current_type = DIFFUSION;
+        // Publish geometry before tracing lighting. Its history/motion fields can die here.
+        writeDiffuseSurface(xy, macroNormal, geometryNormal, fb.t,
+            fb.diffuseAlbedo, fb.roughness, fb.surfaceMotion, fb.motionValid);
         if (eye_medium_global == isEyeInWater && cam.world_type == uint(world_type_global)) {
-            prepareDiffuseDenoisedSurfaceReprojection(xy, ro_o - ro,
-                geometryNormal,
-                ro - prevRaytracingCamPos - fb.surfaceMotion,
-                fb.motionValid, cam.frameId, rtViewProjection,
-                rtCurrentRayDirectionsLocal, vec2(gl_LaunchSizeEXT.xy));
+            RtCameraMatrices camera = buildRtCameraMatrices(vec2(gl_LaunchSizeEXT.xy));
+            prepareDiffuseDenoisedSurfaceReprojection(xy, fb.p - ro, geometryNormal,
+                ro - prevRaytracingCamPos - fb.surfaceMotion, fb.motionValid,
+                cam.frameId, rtViewProjection, camera.rayDirections, vec2(gl_LaunchSizeEXT.xy));
         } else {
             invalidatePreparedDiffuseHistory(xy, cam.frameId);
         }
-        if (lobes.P_diff > 1e-8) {
-            diffuseGuide = computeMaxEntGuide(xy, cam.frameId,
-                geometryNormal, PATH_GUIDING_STRENGTH);
-        }
-        handleFirstBounce_Diffuse(fb.rd_i, macroNormal,
-            geometryNormal, surf, lobes, diffuseGuide,
-            rtBlueNoise2D(xy, 0u),
-            bsdf_weight, next_rd,
-            lastBsdfStrategyPdf);
-        lastBsdfDelta = false;
+        LobeProbs lobes = computeLobeProbs(surf, fb.rd_i, macroNormal, eta);
+        bool canSampleSun = lobes.P_diff > 1e-8;
+        if (canSampleSun)
+            guide = computeMaxEntGuide(xy, cam.frameId, geometryNormal, PATH_GUIDING_STRENGTH);
+        #else
+        primaryGeometryNormal = geometryNormal;
+        primaryMacroNormal = macroNormal;
+        bool canSampleSun = !isDeltaSpecular(surf.R.x);
+        if (canSampleSun)
+            guide = computeSpecularMaxEntGuide(xy, geometryNormal, SPECULAR_PATH_GUIDING_STRENGTH);
         #endif
 
-        bool firstHasSunNee = (current_type == DIFFUSION
-                    && lobes.P_diff > 1e-8)
-                || (current_type == REFLECTION
-                    && !isDeltaSpecular(surf.R.x));
-        lastNeeCompatible = !isDarkened && firstHasSunNee;
+        // Direct lighting needs the proposal PDFs, but no sampled outgoing ray.
+        lastNeeCompatible = !isDarkened && canSampleSun;
         if (lastNeeCompatible) {
             vec3 sunWi, sunLi;
             float lightPdf;
-            vec3 sunSamplingNormal = macroNormal;
-            #if EON_ENABLED
-            // Direct and continuation proposals must estimate the same full
-            // geometric-hemisphere incident measure before deferred shading.
-            if (current_type == DIFFUSION) sunSamplingNormal = geometryNormal;
+            vec3 shadingNormal = macroNormal;
+            #if defined(FIRST_LOBE_DIFFUSE) && EON_ENABLED
+            shadingNormal = geometryNormal;
             #endif
-            if (sampleDirectSun(ro_o, geometryNormal, sunSamplingNormal,
-                    lightDir, inside,
-                    rtBlueNoise2D(xy, 1u),
-                    sunWi, sunLi, lightPdf)) {
-                L_direct_0_dir = sunWi;
+            if (sampleDirectSun(fb.p, geometryNormal, shadingNormal, lightDir, inside,
+                    rtBlueNoise2D(xy, 1u), sunWi, sunLi, lightPdf)) {
                 #if defined(FIRST_LOBE_DIFFUSE)
-                L_direct_0 = primaryDiffuseLightSample(sunWi, sunLi, lightPdf,
-                    diffuseGuide, -fb.rd_i, macroNormal, surf.R.x);
-                #elif defined(FIRST_LOBE_REFLECTION)
-                if (!isDeltaSpecular(surf.R.x)) {
-                    vec3 fSpecTimesNoL;
-                    float pdfNDF;
-                    if (evaluateSpecularBRDF(-fb.rd_i, sunWi, macroNormal,
-                            surf.Cs, surf.S.x, surf.S.y, rs, surf.R.x,
-                            fSpecTimesNoL, pdfNDF)) {
-                        float proposalPdf = primaryGuideMixturePdf(
-                            reflectionGuide, pdfNDF, sunWi);
-                        float misWeight = balanceHeuristic(lightPdf, proposalPdf);
-                        // Convert the light-proposal sample to the same q*Li
-                        // measure as the VNDF continuation sample.
-                        L_direct_0_incident = max(vec3(0.0), sunLi *
-                            (pdfNDF * misWeight
-                                / max(lightPdf, 1e-20)));
-                    }
+                vec3 incident = primaryDiffuseLightSample(sunWi, sunLi, lightPdf,
+                    guide, -fb.rd_i, macroNormal, surf.R.x);
+                if (!any(isnan(incident)) && !any(isinf(incident)))
+                    primaryDirect = radiance_to_maxent(clamp(incident, 0.0, 32000.0), sunWi);
+                #else
+                vec3 fSpecTimesNoL;
+                float pdfNDF;
+                if (evaluateSpecularBRDF(-fb.rd_i, sunWi, macroNormal,
+                        surf.Cs, surf.S.x, surf.S.y, eta, surf.R.x, fSpecTimesNoL, pdfNDF)) {
+                    float proposalPdf = primaryGuideMixturePdf(guide, pdfNDF, sunWi);
+                    float misWeight = balanceHeuristic(lightPdf, proposalPdf);
+                    primaryDirectIncident = max(vec3(0.0), sunLi *
+                        (pdfNDF * misWeight / max(lightPdf, 1e-20)));
+                    primaryDirectDirection = sunWi;
                 }
                 #endif
             }
@@ -244,27 +179,36 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             #endif
             vec3 wi, Li;
             float lightPdf;
-            if (sampleDirectTerrainLight(ro_o + geometryNormal * 0.001,
+            if (sampleDirectTerrainLight(fb.p + geometryNormal * 0.001,
                     geometryNormal, terrainSamplingNormal, isEyeInWater == 1u, wi, Li, lightPdf)) {
                 vec3 incident = primaryDiffuseLightSample(wi, Li, lightPdf,
-                    diffuseGuide, -fb.rd_i, macroNormal, surf.R.x);
-                if (!any(isnan(incident)) && !any(isinf(incident)))
-                    terrainDirect = radiance_to_maxent(clamp(incident, 0.0, 32000.0), wi);
+                    guide, -fb.rd_i, macroNormal, surf.R.x);
+                if (!any(isnan(incident)) && !any(isinf(incident))) {
+                    MaxEntEncoding light = radiance_to_maxent(clamp(incident, 0.0, 32000.0), wi);
+                    primaryDirect.CoCg += light.CoCg;
+                    primaryDirect.maxEntY += light.maxEntY;
+                }
             }
         }
         #endif
 
-        fb.rd_o = next_rd;
-        fb.micro_n = microNormal;
-        fb.type = current_type;
-        fb.n_i = n_i;
-        fb.n_o = n_i;
-        cascadedRoughness2 = current_type == DIFFUSION
-            ? 1.0 : surf.R.x * surf.R.x;
-        throughput *= bsdf_weight;
-        ro_i = ro_o + geometryNormal * 0.001;
-        rd_i = next_rd;
+        #if defined(FIRST_LOBE_DIFFUSE)
+        handleFirstBounce_Diffuse(fb.rd_i, macroNormal, geometryNormal, surf, lobes,
+            guide, rtBlueNoise2D(xy, 0u), throughput, rd_i, lastBsdfStrategyPdf);
+        lastBsdfDelta = false;
+        cascadedRoughness2 = 1.0;
+        #else
+        vec3 microNormal = macroNormal;
+        handleFirstBounce_Reflection(fb.rd_i, macroNormal, geometryNormal, microNormal,
+            surf, eta, guide, rtBlueNoise2D(xy, 0u), throughput, rd_i,
+            firstQLiResponse, lastBsdfStrategyPdf, lastBsdfDelta);
+        cascadedRoughness2 = surf.R.x * surf.R.x;
+        #endif
+        firstScatterDirection = rd_i;
+        ro_i = fb.p + geometryNormal * 0.001;
     }
+
+    float fireflyCap = FIREFLY_SUPPRESSION_MULTIPLIER * div_avgExposure;
 
     // ===== SECONDARY LOOP =====
     if (max(throughput.r, max(throughput.g, throughput.b)) > 0.0
@@ -277,23 +221,14 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
         #endif
         for (int depth = 1; depth < MaxRay; depth++) {
             // --- Ray cast ---
-            float t2 = raycast(ro_i, rd_i, ro_o, rd_o, !inside, false);
-
+            SurfaceRayPayload hit = traceSurfaceRay(ro_i, rd_i);
+            float t2 = hit.distance;
 
             // Distance of the actual noisy specular sample. This replaces the
             // unrelated extra ray previously traced along a fitted direction.
-            if (depth == 1) {
-                fb.reflectionHitDistance = (t2 > -0.5) ? t2 : VPROJDIST_SKY;
-                #if defined(FIRST_LOBE_REFLECTION)
-                if (lastBsdfDelta && t2 > 0.0) {
-                    vec3 hitNormal = payload_unpackGeomNormal(tmp_Payload.data);
-                    // Undo the same reflections used by the delta continuation.
-                    if (dot(reflect(fb.rd_i, fb.macro_n), fb.geometry_n) < 0.0)
-                        hitNormal = reflect(hitNormal, fb.geometry_n);
-                    reflectionVirtualNormal = packSpecularVirtualNormal(reflect(hitNormal, fb.macro_n));
-                }
-                #endif
-            }
+            #if defined(FIRST_LOBE_REFLECTION)
+            if (depth == 1) reflectionHitDistance = t2 > -0.5 ? t2 : VPROJDIST_SKY;
+            #endif
 
             // --- Miss -> sky ---
             if (t2 < -0.5) {
@@ -321,17 +256,25 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             }
 
             // --- Material ---
-            Material surfaceMat = evaluateMaterial(tmp_Payload, ro_i, rd_i,
-                uint(depth));
-            vec3 geomN = payload_unpackGeomNormal(tmp_Payload.data);
+            vec3 ro_o = ro_i + rd_i * t2;
+            SurfaceGeometry geometry = loadSurfaceGeometry(hit);
+            vec3 geomN = geometry.normal;
+            #if defined(FIRST_LOBE_REFLECTION)
+            if (depth == 1 && lastBsdfDelta && t2 > 0.0) {
+                vec3 hitNormal = geomN;
+                // Undo the same reflections used by the delta continuation.
+                if (dot(reflect(rd, primaryMacroNormal), primaryGeometryNormal) < 0.0)
+                    hitNormal = reflect(hitNormal, primaryGeometryNormal);
+                reflectionVirtualNormal = packSpecularVirtualNormal(reflect(hitNormal, primaryMacroNormal));
+            }
+            #endif
+            Material surfaceMat = evaluateMaterial(hit, geometry, ro_i, rd_i, uint(depth));
             vec3 geometryNormal = faceforward(geomN, geomN, rd_i);
             #if defined(FIRST_LOBE_DIFFUSE)
             markRadianceCacheGeometryHit(xy, ro_o, geometryNormal);
             #endif
             vec3 macroNormal = surfaceMat.macroNormal;
-            int blockID;
-            payload_unpackShadow(tmp_Payload.data, blockID);
-            material surf = materialFromEvaluated(surfaceMat, blockID);
+            material surf = materialFromEvaluated(surfaceMat, geometry.blockID);
             float surfaceIor2 = transportIorFromMaterial(surf);
             float n_i2 = inside ? surfaceIor2 : 1.0;
             float n_o2 = inside ? 1.0 : surfaceIor2;
@@ -351,7 +294,7 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             #ifdef TERRAIN_LIGHT_BVH
             if (lastTerrainNee && any(greaterThan(surf.light, vec3(0.0)))) {
                 float lightPdf = terrainLightHitPdf(ro_i, ro_o, t2, rd_i,
-                    terrainGeometryNormal, terrainSamplingNormal, tmp_Payload);
+                    terrainGeometryNormal, terrainSamplingNormal, hit);
                 if (lightPdf > 0.0) emissionWeight = depth == 1
                     ? balanceHeuristic(lastBsdfStrategyPdf, lightPdf)
                     : powerHeuristic(lastBsdfStrategyPdf, lightPdf);
@@ -372,7 +315,7 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
             #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
             if (depth == 1 && surf.S.y <= 1e-4
                     && lobes.P_diff > 1e-8 && cam.world_type == uint(world_type_global)) {
-                vec4 surfaceMotion = getPrimarySurfaceMotion(tmp_Payload);
+                vec4 surfaceMotion = getPrimarySurfaceMotion(hit);
                 if (surfaceMotion.w >= 0.5) {
                     vec3 previousPosition = ro_o - prevRaytracingCamPos - surfaceMotion.xyz;
                     MaxEntEncoding incident;
@@ -396,44 +339,8 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                 markRadianceCacheGeometryHit(xy, ro_o, geometryNormal);
             #endif
 
-            // --- Secondary bounce: stochastic mixture ---
-            vec3 bsdf_weight;
-            vec3 next_rd;
-            int current_type;
-            bool sampledSpecularLobe;
-            float sampledStrategyPdf;
-            bool sampledDeltaLobe;
-            bool neeCompatible;
-            handleSecondaryBounce(rd_i, ro_o, macroNormal, geometryNormal,
-                surf, lobes, bsdf_weight, next_rd,
-                current_type, sampledSpecularLobe, sampledStrategyPdf,
-                sampledDeltaLobe, neeCompatible, inside);
-            if (current_type == REFRACTION && inside != surfaceInside) {
-                updatePathMedium(surf, inside, activeMediumBlockID,
-                    activeMediumTint, activeMediumExtinctionWeight);
-            }
-
-            float nextCascadedRoughness2 = current_type == DIFFUSION
-                ? 1.0 : cascadedRoughness2 + surf.R.x * surf.R.x;
-
-            bool sampledDiffuseLobe = current_type == DIFFUSION;
-            #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
-            if (depth == 1 && surfaceInside && activeMediumBlockID == BLOCK_WATER
-                    && surf.S.y <= 1e-4 && !cachedDiffuse
-                    && lobes.P_diff > 1e-8 && vltTerrainLightCount() != 0u) {
-                float diffuseProbability = depth + 1 < MaxRay ? lobes.P_diff : 0.0;
-                L_indirect += throughput * evalWaterTerrainDiffuse(ro_o, geometryNormal,
-                    macroNormal, -rd_i, surf, diffuseProbability);
-                if (sampledDiffuseLobe && diffuseProbability > 0.0) {
-                    lastTerrainNee = true;
-                    terrainGeometryNormal = geometryNormal;
-                    terrainSamplingNormal = macroNormal;
-                }
-            }
-            #endif
-
             // --- Sun NEE ---
-            // One visibility ray evaluates every non-delta reflection lobe.
+            // Finish NEE before generating the next BSDF ray and its throughput.
             // Lobe selection is solely a continuation strategy and must not
             // decide whether direct lighting exists at this vertex.
             // The cached diffuse term already includes the incident solar disc.
@@ -483,6 +390,46 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
                 }
                 L_indirect += neeContrib;
             }
+
+            #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
+            bool sampleTerrain = depth == 1 && surfaceInside && activeMediumBlockID == BLOCK_WATER
+                && surf.S.y <= 1e-4 && !cachedDiffuse
+                && lobes.P_diff > 1e-8 && vltTerrainLightCount() != 0u;
+            if (sampleTerrain) {
+                float diffuseProbability = depth + 1 < MaxRay ? lobes.P_diff : 0.0;
+                L_indirect += throughput * evalWaterTerrainDiffuse(ro_o, geometryNormal,
+                    macroNormal, -rd_i, surf, diffuseProbability);
+            }
+            #endif
+
+            // --- Secondary bounce: stochastic mixture ---
+            vec3 bsdf_weight;
+            vec3 next_rd;
+            int current_type;
+            bool sampledSpecularLobe;
+            float sampledStrategyPdf;
+            bool sampledDeltaLobe;
+            bool neeCompatible;
+            handleSecondaryBounce(rd_i, ro_o, macroNormal, geometryNormal,
+                surf, lobes, bsdf_weight, next_rd,
+                current_type, sampledSpecularLobe, sampledStrategyPdf,
+                sampledDeltaLobe, neeCompatible, inside);
+            if (current_type == REFRACTION && inside != surfaceInside) {
+                updatePathMedium(surf, inside, activeMediumBlockID,
+                    activeMediumTint, activeMediumExtinctionWeight);
+            }
+
+            float nextCascadedRoughness2 = current_type == DIFFUSION
+                ? 1.0 : cascadedRoughness2 + surf.R.x * surf.R.x;
+
+            bool sampledDiffuseLobe = current_type == DIFFUSION;
+            #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
+            if (sampleTerrain && sampledDiffuseLobe && depth + 1 < MaxRay) {
+                lastTerrainNee = true;
+                terrainGeometryNormal = geometryNormal;
+                terrainSamplingNormal = macroNormal;
+            }
+            #endif
 
             // The diffuse integral was added once above, independent of lobe selection.
             if (cachedDiffuse && sampledDiffuseLobe) break;
@@ -552,23 +499,15 @@ void Trace(uvec2 coord, vec3 ro, vec3 rd, vec3 lightDir) {
         }
     }
 
-    // ===== OUTPUT =====
     if (any(isnan(L_indirect)) || any(isinf(L_indirect)))
         L_indirect = vec3(0.0);
-    if (any(isnan(L_direct_0)) || any(isinf(L_direct_0)))
-        L_direct_0 = vec3(0.0);
 
     #if defined(FIRST_LOBE_DIFFUSE)
-    MaxEntEncoding direct = radiance_to_maxent(clamp(L_direct_0, 0.0, 32000.0), L_direct_0_dir);
-    #if defined(TERRAIN_LIGHT_BVH)
-    direct.CoCg += terrainDirect.CoCg;
-    direct.maxEntY += terrainDirect.maxEntY;
-    #endif
-    writeDiffuseOutput(xy, fb, L_indirect, direct);
-    #elif defined(FIRST_LOBE_REFLECTION)
-    writeReflectionOutput(xy, fb, L_indirect,
-        L_direct_0_incident, L_direct_0_dir,
-        reflectionFirstQLiResponse, reflectionVirtualNormal);
+    writeDiffuseOutput(xy, firstScatterDirection, L_indirect, primaryDirect);
+    #else
+    writeReflectionOutput(xy, firstScatterDirection, reflectionHitDistance,
+        L_indirect, primaryDirectIncident, primaryDirectDirection,
+        firstQLiResponse, reflectionVirtualNormal);
     #endif
 }
 

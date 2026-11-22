@@ -73,16 +73,15 @@ float TonyMcMapface_LumaApprox_Deriv(float x) {
     return d_reinhard + d_residual;
 }
 
-vec3 linear_to_srgb(vec3 linear_color) {
-    // 限制在 0.0 - 1.0 范围内
-    vec3 clapped = clamp(linear_color, 0.0, 1.0);
-    
-    // 标准 sRGB OETF 公式
-    bvec3 cutoff = lessThanEqual(clapped, vec3(0.0031308));
-    vec3 higher = 1.055 * pow(clapped, vec3(1.0 / 2.4)) - vec3(0.055);
-    vec3 lower = clapped * 12.92;
-    
+vec3 srgb_encode_magnitude(vec3 magnitude) {
+    bvec3 cutoff = lessThanEqual(magnitude, vec3(0.0031308));
+    vec3 higher = 1.055 * pow(magnitude, vec3(1.0 / 2.4)) - vec3(0.055);
+    vec3 lower = magnitude * 12.92;
     return mix(higher, lower, cutoff);
+}
+
+vec3 linear_to_srgb(vec3 linear_color) {
+    return srgb_encode_magnitude(clamp(linear_color, 0.0, 1.0));
 }
 
 vec3 apply_shadow_toe(vec3 x, float k) {

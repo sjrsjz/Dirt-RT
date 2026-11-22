@@ -65,8 +65,8 @@ def shader_source():
     # Use production modules verbatim. Only the material type/albedo adapter
     # is extracted from scene.glsl to avoid requiring RT resources in OpenGL.
     scene = (ROOT/'shaders/lib/rt/raytrace/scene.glsl').read_text(encoding='utf-8')
-    material = scene[scene.index('struct material {'):scene.index('Material evaluateMaterial(')]
-    adapters = scene[scene.index('int transportBlockFromMaterial('):scene.index('// The compact shadow payload')]
+    material = scene[scene.index('struct material {'):scene.index('struct SurfaceGeometry {')]
+    adapters = scene[scene.index('int transportBlockFromMaterial('):scene.index('uint hashMaxEntMaterialWord(')]
     source = '#version 430\n#define MC_GL_NV_gpu_shader5 1\n'
     source += expand(ROOT/'shaders/lib/common.glsl') + '\n'
     source += '#undef EON_ENABLED\n#define EON_ENABLED 0\n'
@@ -115,16 +115,22 @@ def gpu_payload_audit(ctx):
     source+='''
 layout(local_size_x=64) in;
 layout(std430,binding=0) readonly buffer Input {float data[];} inputData;
-layout(std430,binding=1) writeonly buffer Output {uvec2 data[];} outputData;
+layout(std430,binding=1) writeonly buffer Output {uvec4 data[];} outputData;
 void main(){
-    uint i=gl_GlobalInvocationID.x,flags=i&15u;
-    uint words[PAYLOAD_SLOTS];
-    payload_packFlags(words,inputData.data[i],(flags&1u)!=0u,
-        (flags&2u)!=0u,(flags&4u)!=0u,(flags&8u)!=0u);
-    bool inside,handedness,nee,ignoreTransmissive;
-    float distance=payload_unpackFlags(words,inside,handedness,nee,ignoreTransmissive);
-    uint decoded=uint(inside)|(uint(handedness)<<1u)|(uint(nee)<<2u)|(uint(ignoreTransmissive)<<3u);
-    outputData.data[i]=uvec2(floatBitsToUint(distance),decoded);
+    uint i=gl_GlobalInvocationID.x;
+    float distance=inputData.data[i];
+    vec2 cone=packSurfaceTraceCone(distance, distance * 0.25, (i&1u)!=0u);
+    uint shadowState=packSunShadowState(distance, (i&2u)!=0u);
+    int block=i%5u==0u ? 0 : BLOCK_WATER+int(i%5u)-1;
+    int decodedBlock;
+    vec3 transmission=unpackSunShadowTransmission(
+        packSunShadowTransmission(vec3(1.0,0.0,1.0),block),decodedBlock);
+    uint decoded=uint(surfaceTraceSkipsTransmissive(cone))
+        | (uint((shadowState&RT_SHADOW_INSIDE)!=0u)<<1u)
+        | (uint((shadowState&RT_SHADOW_MISSED)!=0u)<<2u)
+        | (uint(transmission!=vec3(1.0,0.0,1.0))<<3u);
+    outputData.data[i]=uvec4(floatBitsToUint(abs(cone.x)),
+        floatBitsToUint(unpackHalf2x16(shadowState).x), decoded, uint(decodedBlock));
 }
 '''
     rng=np.random.default_rng(0x5041594c)
@@ -132,12 +138,16 @@ void main(){
     distances[:16]=0
     program=ctx.compute_shader(source)
     inputs=ctx.buffer(distances.tobytes());inputs.bind_to_storage_buffer(0)
-    outputs=ctx.buffer(reserve=65536*8);outputs.bind_to_storage_buffer(1)
+    outputs=ctx.buffer(reserve=65536*16);outputs.bind_to_storage_buffer(1)
     program.run(65536//64);ctx.memory_barrier()
-    data=np.frombuffer(outputs.read(),dtype='u4').reshape(-1,2)
-    np.testing.assert_array_equal(data[:,0].copy().view('f4'),distances.astype('f2').astype('f4'))
-    np.testing.assert_array_equal(data[:,1],np.arange(65536,dtype='u4')&15)
-    return {'cases':65536,'all_flag_masks':16,'distance_roundtrip':'exact FP16 conversion'}
+    data=np.frombuffer(outputs.read(),dtype='u4').reshape(-1,4)
+    np.testing.assert_array_equal(data[:,0].copy().view('f4'),distances)
+    np.testing.assert_array_equal(data[:,1].copy().view('f4'),distances.astype('f2').astype('f4'))
+    cases=np.arange(65536,dtype='u4')
+    np.testing.assert_array_equal(data[:,2],cases&3)
+    classes=cases%5
+    np.testing.assert_array_equal(data[:,3],np.where(classes==0,0,999+classes))
+    return {'cases':65536,'cone_width':'FP32','shadow_distance':'FP16','medium_codes':5}
 
 
 def gpu_vndf_audit(ctx):
