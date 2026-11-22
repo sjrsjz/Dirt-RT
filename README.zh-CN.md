@@ -5,7 +5,8 @@
 Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite，将多次弹射光线追踪、物理材质、方向光照重建、路径引导和时空降噪组合成一套完整的实时渲染管线。
 
 > [!IMPORTANT]
-> Dirt RT 需要 [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut)、兼容的 NVIDIA RTX 显卡和 LabPBR 资源包。
+> Dirt RT 需要与 Minecraft 版本匹配的 Vulkanite、兼容的 NVIDIA RTX 显卡和 LabPBR 资源包。
+> 默认启用的地形发光面采样需要 Vulkanite `0.0.8-vulkan.2` 或兼容构建。较早的构建请关闭光线追踪设置中的 LightBVH。
 
 ## 画面展示
 
@@ -29,7 +30,7 @@ Dirt RT 是面向 Minecraft 的实时路径追踪光影。项目基于 Vulkanite
 ## 安装
 
 1. 安装 Minecraft 26.2 和 Fabric Loader 0.19.3。
-2. 安装 [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut)，或使用兼容的自行构建版本。
+2. 安装兼容的 Vulkanite。Minecraft 26.2 可使用 [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut)，并关闭 LightBVH。
 3. 将 `Dirt RT` 目录复制到 Minecraft 的 `shaderpacks` 目录。
 4. 在光影包菜单中启用 Dirt RT。
 5. 使用包含 LabPBR 材质数据的资源包。

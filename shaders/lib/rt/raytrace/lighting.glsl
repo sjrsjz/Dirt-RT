@@ -3,7 +3,7 @@
 
 // Sun NEE and sparse-radiance-cache lighting evaluation.
 
-#if defined(PRIMARY_GBUFFER_PASS) || defined(FIRST_LOBE_DIFFUSE)
+#if defined(PRIMARY_GBUFFER_PASS) || defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION)
 void markRadianceCacheGeometryHit(uvec2 pixel, vec3 hitPosition,
         vec3 geometryNormal) {
     uvec2 tileMask = uvec2(RADIANCE_CACHE_MARK_TILE_SIZE - 1u);
@@ -68,6 +68,21 @@ bool sampleDirectSun(vec3 ro, vec3 geometryNormal, vec3 shadingNormal,
         vec2(getRandom(), getRandom()), wi, Li, lightPdf);
 }
 
+#if defined(FIRST_LOBE_DIFFUSE)
+vec3 primaryDiffuseLightSample(vec3 wi, vec3 Li, float lightPdf, GuideInfo guide,
+    vec3 view, vec3 macroNormal, float alpha) {
+    float proposalPdf = primaryGuideMixturePdf(guide, 1.0 / (2.0 * PI), wi);
+    float misWeight = balanceHeuristic(lightPdf, proposalPdf);
+    #if EON_ENABLED
+    float weight = misWeight / max(lightPdf, 1e-20);
+    #else
+    float Fd = evaluateDisneyDiffuseFactor(view, wi, macroNormal, alpha);
+    float weight = Fd * misWeight / max(PI * lightPdf, 1e-20);
+    #endif
+    return max(vec3(0.0), Li * weight);
+}
+#endif
+
 vec3 evalDirectDiffuse(vec3 ro, vec3 geometryNormal, vec3 shadingNormal,
     vec3 diffuseAlbedo, vec3 rd_i, vec3 lightDir, bool inside) {
     vec3 wi, Li;
@@ -99,6 +114,23 @@ vec3 misLightContribution(
     return (!any(isnan(result)) && !any(isinf(result)))
     ? max(result, vec3(0.0)) : vec3(0.0);
 }
+
+#if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
+vec3 evalWaterTerrainDiffuse(vec3 point, vec3 geometryNormal, vec3 macroNormal,
+    vec3 view, material surf, float diffuseProbability) {
+    vec3 wi, Li;
+    float lightPdf;
+    if (!sampleDirectTerrainLight(point + geometryNormal * 0.001,
+            geometryNormal, macroNormal, true, wi, Li, lightPdf)) return vec3(0.0);
+
+    vec3 diffuseColor = surf.Cd * (1.0 - clamp(surf.S.y, 0.0, 1.0));
+    vec3 fTimesNoL;
+    float pdfDiffuse;
+    if (!evaluateSurfaceDiffuseBRDF(view, wi, macroNormal, geometryNormal,
+            diffuseColor, surf.R.x, fTimesNoL, pdfDiffuse)) return vec3(0.0);
+    return misLightContribution(fTimesNoL, Li, lightPdf, diffuseProbability * pdfDiffuse);
+}
+#endif
 
 bool loadSecondaryRadianceCache(
     vec3 surfacePosition,

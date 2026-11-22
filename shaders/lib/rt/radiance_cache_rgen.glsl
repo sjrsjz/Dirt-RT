@@ -150,7 +150,7 @@ vec3 evaluateRadianceCacheHit(vec3 rayOrigin, vec3 rayDirection, vec3 hitPos, fl
         ? radianceCacheDiffuseIncident(recursiveCache, macroNormal) : vec3(0.0);
     vec3 diffuseAlbedo = evaluateDiffuseAlbedo(surf, rayDirection, macroNormal);
 
-    vec3 traceLightDir = -lightDir_global;
+    vec3 traceLightDir = -skySunDirection();
     vec3 directIncident = vec3(0.0);
     if (dot(geometryNormal, traceLightDir) < 0.0 && !isDarkened) {
         directIncident = evalDirectDiffuseIncident(
@@ -211,7 +211,7 @@ void main() {
             floatBitsToUint(randcore4())
         );
 
-    setSkyVars();
+    setSkyVars(int(cam.world_type));
     #if END_SKYBOX == 1
     isDarkened = world_type_global != WORLD_OVERWORLD && world_type_global != WORLD_THE_NETHER;
     #else
@@ -244,7 +244,8 @@ void main() {
         );
 
     vec3 radiance = hitDistance < -0.5
-        ? sampleSkyNoSun(probePosition.y, rayDirection, -lightDir_global) : evaluateRadianceCacheHit(probePosition, rayDirection, hitPos, hitDistance);
+        ? sampleSkyNoSun(probePosition.y, rayDirection, -skySunDirection())
+        : evaluateRadianceCacheHit(probePosition, rayDirection, hitPos, hitDistance);
 
     radiance *= estimatorWeight;
     if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);

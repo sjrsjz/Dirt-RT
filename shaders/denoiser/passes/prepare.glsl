@@ -29,7 +29,8 @@ void main() {
     imageStore(momentDiffuseDepth, ivec2(pixel), vec4(diffuseZ));
     uvec4 specular = uvec4(0u);
     if (specularDistance >= 0.0 && !isinf(specularDistance)) {
-        float roughness = sqrt(clamp(unpackHalf2x16(primary.y & 0xffffu).x, 0.0, 1.0));
+        float roughness = max(sqrt(clamp(unpackHalf2x16(primary.y & 0xffffu).x, 0.0, 1.0)),
+            MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR);
         vec3 axis = momentDominantDirection(decodeNormalU(primary.z), ray, roughness);
         float specularZ = max(specularDistance * viewCosine, 1e-4);
         specular = uvec4(floatBitsToUint(specularZ), encodeNormalU(axis),

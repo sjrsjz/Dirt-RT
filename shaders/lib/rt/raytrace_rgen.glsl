@@ -77,8 +77,7 @@ layout(std430, set = 0, binding = 2, scalar) readonly buffer EntityMotionBuffer 
 bool isDarkened = false;
 float rtCurrentConeWidth = 0.0;
 float rtCurrentConeSpread = 0.0;
-mat4 rtCurrentModelViewLocal;
-vec4 rtCurrentProjectionParamsLocal;
+mat3 rtCurrentRayDirectionsLocal;
 mat4 rtCurrentViewProjectionLocal;
 
 // Shared payload and feature modules. Keep this order: later modules use
@@ -87,6 +86,11 @@ Payload tmp_Payload;
 
 #include "/lib/rt/raytrace/scene.glsl"
 #include "/lib/rt/raytrace/transport.glsl"
+#ifdef TERRAIN_LIGHT_BVH
+#if defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION)
+#include "/lib/rt/vulkanite/terrain_lights.glsl"
+#endif
+#endif
 #include "/lib/rt/raytrace/lighting.glsl"
 #include "/lib/rt/raytrace/gbuffer_io.glsl"
 #include "/lib/rt/raytrace/primary_pass.glsl"
@@ -132,15 +136,12 @@ void main() {
     #if defined(PRIMARY_GBUFFER_PASS) || defined(FIRST_LOBE_DIFFUSE)
     RtCameraMatrices currentCamera = buildRtCameraMatrices(
         vec2(gl_LaunchSizeEXT.xy));
-    rtCurrentModelViewLocal = currentCamera.modelView;
-    rtCurrentProjectionParamsLocal = currentCamera.projectionParams;
+    rtCurrentRayDirectionsLocal = currentCamera.rayDirections;
     rtCurrentViewProjectionLocal = currentCamera.viewProjection;
     #endif
-    vec2 p = (px + taaJitter) / vec2(gl_LaunchSizeEXT.xy);
-
     vec3 origin = cam.viewInverse[3].xyz;
-    vec3 target = mix(mix(cam.corners[0], cam.corners[2], p.y), mix(cam.corners[1], cam.corners[3], p.y), p.x);
-    vec3 direction = normalize((cam.viewInverse * vec4(target.xyz, 0.0)).xyz);
+    vec3 direction = rtCameraRayDirection(px + taaJitter, vec2(gl_LaunchSizeEXT.xy),
+        cam.corners[0], cam.corners[1], cam.corners[2], cam.corners[3], cam.viewInverse);
     vec2 coneResolution = max(vec2(resolution_global),
         vec2(gl_LaunchSizeEXT.xy));
     rtCurrentConeWidth = 0.0;
@@ -165,14 +166,14 @@ void main() {
     wseed3.y = floatBitsToUint(seed0.y);
     wseed3.z = floatBitsToUint(seed0.z);
 
-    setSkyVars();
+    setSkyVars(currentWorldType);
     #if defined(PRIMARY_GBUFFER_PASS)
     TracePrimaryGBuffer(pixel, origin, direction,
         rtCurrentViewProjectionLocal);
     #elif defined(FIRST_LOBE_REFRACTION)
     TraceRefractionPSR(pixel, origin, direction);
     #else
-    Trace(pixel, origin, direction, -lightDir_global);
+    Trace(pixel, origin, direction, -skySunDirection());
     #endif
 
 }

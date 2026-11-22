@@ -8,32 +8,35 @@ shared vec3 bloomBlurTile[BLOOM_BLUR_GROUP + 2 * BLOOM_BLUR_RADIUS];
 
 void main() {
     ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 atlasSize = imageSize(BLOOM_BLUR_INPUT);
+    ivec2 atlasSize = imageSize(bloomAtlas);
+    ivec2 coarseOrigin = bloomOrigin(1, atlasSize);
+    ivec2 coarseSize = min(bloomSize(0, atlasSize), imageSize(bloomBlur));
+    #ifdef BLOOM_BLUR_HORIZONTAL
+    ivec2 inputOrigin = coarseOrigin;
+    ivec2 outputOrigin = ivec2(0);
+    #else
+    ivec2 inputOrigin = ivec2(0);
+    ivec2 outputOrigin = coarseOrigin;
+    #endif
     int lane = int(gl_LocalInvocationIndex);
     ivec2 origin = coord - BLOOM_BLUR_AXIS * (lane + BLOOM_BLUR_RADIUS);
     for (int i = lane; i < BLOOM_BLUR_GROUP + 2 * BLOOM_BLUR_RADIUS;
             i += BLOOM_BLUR_GROUP) {
         ivec2 source = origin + BLOOM_BLUR_AXIS * i;
         bloomBlurTile[i] = all(greaterThanEqual(source, ivec2(0)))
-                && all(lessThan(source, atlasSize))
-            ? bloomSafeFloat(imageLoad(BLOOM_BLUR_INPUT, source).rgb) : vec3(0.0);
+                && all(lessThan(source, coarseSize))
+            ? bloomSafeFloat(imageLoad(BLOOM_BLUR_INPUT, inputOrigin + source).rgb) : vec3(0.0);
     }
     // barrier() includes visibility of shared writes; no second memory fence.
     barrier();
-    if (any(greaterThanEqual(coord, atlasSize))) return;
+    if (any(greaterThanEqual(coord, coarseSize))) return;
 
     int level;
     ivec2 regionMin, regionMax;
-    bloomFindLOD(coord, atlasSize, level, regionMin, regionMax);
-    if (level < 0) {
-        imageStore(BLOOM_BLUR_OUTPUT, coord, vec4(0.0));
-        return;
-    }
+    ivec2 atlasCoord = coord + coarseOrigin;
+    bloomFindLOD(atlasCoord, atlasSize, level, regionMin, regionMax);
+    if (level < 1) return;
     vec3 sum = bloomBlurTile[lane + BLOOM_BLUR_RADIUS];
-    if (level == 0) {
-        imageStore(BLOOM_BLUR_OUTPUT, coord, vec4(sum, 1.0));
-        return;
-    }
 
     float greenSigma = 0.5 * float(level);
     vec3 sigmaScale = bloomDiffusionSigmaScale();
@@ -50,12 +53,12 @@ void main() {
         weightSum += 2.0 * w;
         ivec2 delta = BLOOM_BLUR_AXIS * offset;
         vec3 pair = vec3(0.0);
-        if (all(greaterThanEqual(coord - delta, regionMin)))
+        if (all(greaterThanEqual(atlasCoord - delta, regionMin)))
             pair += bloomBlurTile[lane + BLOOM_BLUR_RADIUS - offset];
-        if (all(lessThanEqual(coord + delta, regionMax)))
+        if (all(lessThanEqual(atlasCoord + delta, regionMax)))
             pair += bloomBlurTile[lane + BLOOM_BLUR_RADIUS + offset];
         sum += pair * w;
     }
-    imageStore(BLOOM_BLUR_OUTPUT, coord,
+    imageStore(BLOOM_BLUR_OUTPUT, outputOrigin + coord,
         vec4(bloomSafeFloat(sum / weightSum), 1.0));
 }

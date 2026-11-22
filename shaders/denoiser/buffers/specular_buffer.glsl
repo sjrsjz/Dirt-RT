@@ -29,7 +29,7 @@ struct SpecularMaxEnt {
 // temporal estimator changes. Ray tracing uses the same signature to reject
 // stale guide taps before sampling them.
 uint specularHistoryMaterialSignature(uint materialID) {
-    return materialID ^ 0x5c00u;
+    return materialID ^ 0x5c01u;
 }
 
 uint packMaxEntHistoryNormalMaterial(vec3 n, uint materialID) {
@@ -42,17 +42,20 @@ uint packMaxEntHistoryNormalMaterial(vec3 n, uint materialID) {
     return oct8 | ((materialID & 0xffffu) << 16u);
 }
 
-uint packMaxEntOct16(vec3 n) {
+uint packSpecularVirtualNormal(vec3 n) {
     n = normalize(n);
     vec2 p = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-8);
     if (n.z < 0.0)
         p = (1.0 - abs(p.yx)) * mix(vec2(-1.0), vec2(1.0),
             greaterThanEqual(p, vec2(0.0)));
-    return packUnorm4x8(vec4(p * 0.5 + 0.5, 0.0, 0.0)) & 0xffffu;
+    uint word = packSnorm4x8(vec4(p, 0.0, 0.0)) & 0xffffu;
+    // SNORM8 encodes the cardinal axes exactly. Reserve zero for a miss
+    // and use the unused -128 byte pair for the positive Z direction.
+    return word == 0u ? 0x8080u : word;
 }
 
-vec3 unpackMaxEntOct16(uint word) {
-    vec2 f = unpackUnorm4x8(word & 0xffffu).xy * 2.0 - 1.0;
+vec3 unpackSpecularVirtualNormal(uint word) {
+    vec2 f = word == 0x8080u ? vec2(0.0) : unpackSnorm4x8(word).xy;
     vec3 n = vec3(f, 1.0 - abs(f.x) - abs(f.y));
     if (n.z < 0.0)
         n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0),
@@ -134,10 +137,9 @@ SpecularMaxEnt unpackSpecularMaxEnt(uvec3 p) {
     return sanitizeSpecularMaxEnt(s);
 }
 
-// N=0 is the four-parameter MaxEnt Y state, CoCg and radial metadata. Before temporal/spatial
-// processing the lower half is ray hit distance; the final spatial resolve
-// replaces it with filtered virtual distance. Diagnostics live in DebugBuffer
-// and never change this production layout.
+// N=0 stores MaxEnt Y and CoCg. The raw metadata packs ray hit distance and
+// the virtual plane normal. Publication replaces it with virtual distance
+// and display validity. Diagnostics use the separate DebugBuffer.
 void writeReflMaxEnt(uvec2 xy, SpecularMaxEnt signal,
         float hitDistance, float debugWeight) {
     uvec3 p = packSpecularMaxEnt(signal);
@@ -147,12 +149,20 @@ void writeReflMaxEnt(uvec2 xy, SpecularMaxEnt signal,
 }
 
 void writeReflMaxEntSample(uvec2 xy, SpecularMaxEnt signal,
-        float hitDistance, vec3 sampledDirection) {
+        float hitDistance, vec3 sampledDirection, uint virtualNormal) {
     uvec3 p = packSpecularMaxEnt(signal);
-    uint metadata = packHalf2x16(clamp(vec2(hitDistance, 0.0),
-        vec2(-65504.0), vec2(65504.0)));
+    uint metadata = packHalf2x16(vec2(clamp(hitDistance, 0.0, 65504.0), 0.0))
+        | (virtualNormal << 16u);
     reflectBuffer.data[addr(SPEC_N_LIGHT, xy)] = uvec4(p, metadata);
     debugWriteReflectionSampleDirection(xy, sampledDirection);
+}
+
+void readReflMaxEntSample(uvec2 xy, out SpecularMaxEnt signal,
+        out float hitDistance, out uint virtualNormal) {
+    uvec4 words = reflectBuffer.data[addr(SPEC_N_LIGHT, xy)];
+    signal = unpackSpecularMaxEnt(words.xyz);
+    hitDistance = max(unpackHalf2x16(words.w & 0xffffu).x, 0.0);
+    virtualNormal = words.w >> 16u;
 }
 
 void readReflMaxEnt(uvec2 xy, out SpecularMaxEnt signal,

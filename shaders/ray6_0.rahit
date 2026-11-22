@@ -1,0 +1,31 @@
+#version 460 core
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types : require
+
+#include "/lib/constants.glsl"
+#include "/lib/rt/fragment_info.glsl"
+
+hitAttributeEXT vec2 baryCoord;
+layout(binding = 3) uniform sampler2D blockTex;
+layout(std430, set = 1, binding = 0) readonly buffer Quads {
+    Quad quads[];
+} geometryBuffers[];
+
+void main() {
+    uint instanceIndex = uint(gl_InstanceCustomIndexEXT);
+    if ((instanceIndex & 0x800000u) != 0u) {
+        ignoreIntersectionEXT;
+        return;
+    }
+
+    uint geometryIndex = instanceIndex + uint(gl_GeometryIndexEXT);
+    Quad quad = geometryBuffers[nonuniformEXT(geometryIndex)].quads[gl_PrimitiveID >> 1];
+    int block = int(quad.vertices[0].block_id.x);
+    if (block == BLOCK_WATER || block == BLOCK_GLASS || block == BLOCK_ICE
+            || textureLod(blockTex, getFragmentUV(quad, baryCoord), 0.0).a < 0.1) {
+        ignoreIntersectionEXT;
+    }
+}

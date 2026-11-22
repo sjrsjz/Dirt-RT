@@ -5,7 +5,8 @@ English | [简体中文](README.zh-CN.md)
 Dirt RT is a real-time path-tracing shader pack for Minecraft. Built for Vulkanite, it combines multi-bounce ray tracing, physically based materials, directional light reconstruction, path guiding, and spatiotemporal denoising in a complete real-time rendering pipeline.
 
 > [!IMPORTANT]
-> Dirt RT requires [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut), a compatible NVIDIA RTX GPU, and a LabPBR resource pack.
+> Dirt RT requires a Vulkanite build for your Minecraft version, a compatible NVIDIA RTX GPU, and a LabPBR resource pack.
+> The default Terrain Light BVH option requires Vulkanite `0.0.8-vulkan.2` or a compatible build. Set Terrain Light BVH to Off for earlier builds.
 
 ## Gallery
 
@@ -29,7 +30,7 @@ Dirt RT is a real-time path-tracing shader pack for Minecraft. Built for Vulkani
 ## Installation
 
 1. Install Minecraft 26.2 with Fabric Loader 0.19.3.
-2. Install [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut), or a compatible source build.
+2. Install a compatible Vulkanite build. For Minecraft 26.2, use [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut) with Terrain Light BVH set to Off.
 3. Copy the `Dirt RT` directory into Minecraft's `shaderpacks` directory.
 4. Enable Dirt RT in the shader-pack menu.
 5. Use a resource pack containing LabPBR material data.

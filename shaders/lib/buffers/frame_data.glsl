@@ -35,9 +35,13 @@ layout(std430, set = 3, binding = 1) buffer FrameData {
     // retinal/neural response. Their product is avgExposure.
     float pupilExposure;
     float neuralExposure;
-    // RT projection coefficients (P00, P11, P20, P21), including the current
-    // TAA phase. Post passes recover the exact traced ray without an inverse.
+    // Diagonal lens scales and offsets in the rectified RT view. Ray
+    // reconstruction and frustum clipping use the full matrices above.
     vec4 rtProjectionParams;
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+    uvec2 solarFogFrame;
+    uvec2 solarShadowImageFrame;
+#endif
 };
 
 #endif // FRAME_DATA_GLSL

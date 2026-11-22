@@ -16,12 +16,15 @@ vec3 resolvePSRRefraction(PSRResolveData psr, MaxEntEncoding currentDiffuse,
     reusedScreen = false;
 
     if (psr.environment) {
-        setSkyVars();
-        vec3 sky = sampleSky(camPos.y, psr.refractedDirection,
-            -lightDir_global);
-        return psr.transmittance * max(sky, vec3(0.0));
+        setSkyVars(world_type_global);
+        float skyOriginY = camPos.y;
+#ifdef ATMOSPHERE_LUT
+        if (useAtmosphereLut) skyOriginY += psr.endpointRelative.y;
+#endif
+        vec3 sky = sampleSky(skyOriginY, psr.refractedDirection, -skySunDirection());
+        return psr.aerialRadiance + psr.transmittance * max(sky, vec3(0.0));
     }
-    if (!psr.endpointValid) return vec3(0.0);
+    if (!psr.endpointValid) return psr.aerialRadiance;
 
     MaxEntEncoding incident = currentDiffuse;
     if (psr.screenCandidate) {
@@ -74,7 +77,7 @@ vec3 resolvePSRRefraction(PSRResolveData psr, MaxEntEncoding currentDiffuse,
     vec3 resolved = projectDiffuseLighting(incident,
         psr.macroNormal, psr.geometryNormal, psr.refractedDirection,
         psr.roughness, psr.diffuseAlbedo);
-    return psr.transmittance * (resolved + psr.surfaceLight);
+    return psr.aerialRadiance + psr.transmittance * (resolved + psr.surfaceLight);
 }
 
 #endif

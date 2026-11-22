@@ -21,6 +21,7 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
     result.endpointRoughness = 1.0;
     result.endpointLight = vec3(0.0);
     result.transmittance = vec3(1.0);
+    result.aerialRadiance = vec3(0.0);
     result.endpointValid = false;
     result.environment = false;
 
@@ -49,6 +50,7 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
         if (t_next < -0.5) {
             result.virtualDist = VPROJDIST_SKY;
             result.environment = true;
+            result.endpoint = ro_chain;
             break;
         }
 
@@ -63,6 +65,14 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
             result.transmittance *= mediumVolumeTransmittance(t_next,
                 mediumBlockID, mediumTint, mediumExtinctionWeight);
         }
+#ifdef ATMOSPHERE_LUT
+        else if (useAtmosphereLut) {
+            AtmosphereAerial aerial = integrateAtmosphereSegment(ro_chain.y, rd_chain,
+                t_next * ATMOSPHERE_KM_PER_BLOCK);
+            result.aerialRadiance += result.transmittance * aerial.radiance * atmosphereLuts.skyVisibility;
+            result.transmittance *= exp(-aerial.opticalDepth);
+        }
+#endif
         material hitSurf = materialFromEvaluated(hitMat, hitBlockID);
 
         float n_segment = inside_chain

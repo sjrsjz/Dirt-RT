@@ -4,8 +4,11 @@
 #include "/denoiser/buffers/diffuse_buffer.glsl"
 
 bool readScreenDiffuseCache(vec3 positionInHistory, vec3 geometryNormal,
-        uint currentFrame, out MaxEntEncoding incident) {
+        uint currentFrame, uint currentEyeMedium, out MaxEntEncoding incident) {
     incident = init_maxent();
+    // This history stores incident lighting integrated in the previous eye
+    // medium at the primary diffuse vertex. Match air or water explicitly.
+    if (currentEyeMedium > 1u || currentEyeMedium != eye_medium_global) return false;
     vec4 clip = rtViewProjection * vec4(positionInHistory, 1.0);
     if (clip.w <= 1e-8 || any(isnan(clip)) || any(isinf(clip)))
         return false;

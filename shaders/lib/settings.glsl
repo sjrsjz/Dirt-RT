@@ -20,9 +20,14 @@
 
 // -- Ray Tracing --
 #define RAY_BOUNCES 5 // Max ray bounces before termination. Higher = better image quality, lower FPS. [2 3 4 5 6 7]
+#define TERRAIN_LIGHT_BVH // Importance sample emissive terrain at the first diffuse vertex (requires Vulkanite LightBVH).
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
 #define SPECULAR_PATH_GUIDING_STRENGTH 0.5 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
 #define SUN_PATH_ROTATION 30.0 // Latitude-like sun path tilt. 30 degrees is the clear-sky spring reference used by the atmosphere calibration. [0 15 30 45 60 75 90]
+#define ATMOSPHERE_LUT // Physically based Overworld atmosphere and aerial perspective.
+#define VOLUMETRIC_FOG // Half-resolution solar single scattering in Overworld air.
+#define VOLUMETRIC_FOG_EXTINCTION 0.0025 // Clear-weather fog extinction per block at or below sea level. [0.0005 0.001 0.0015 0.0025 0.004 0.006 0.009]
+#define VOLUMETRIC_FOG_DISTANCE 128.0 // Radius of the camera's fog volume in blocks. [48.0 64.0 96.0 128.0 192.0 256.0]
 #define END_SKYBOX 1 // End skybox rendering. 1 = custom rune-ring skybox with FBM nebula background (higher GPU cost). 0 = fall back to atmospheric scattering + NEE (faster). [0 1]
 
 // -- Material --
@@ -87,7 +92,6 @@
 /*
 const int depthtex0Format = RGBA32F;
 const int colortex0Format = RGBA32F;
-const int colortex1Format = RGBA32F;
 const int colortex2Format = RGBA32F;
 const int colortex3Format = RGBA32UI;
 const int colortex4Format = RGBA32UI;
@@ -97,7 +101,6 @@ const int colortex7Format = RGBA32F;
 const int colortex8Format = RGBA32F;
 
 const bool depthtex0Clear = true;
-const bool colortex1Clear = true;
 const bool colortex2Clear = true;
 const bool colortex3Clear = true;
 const bool colortex4Clear = true;

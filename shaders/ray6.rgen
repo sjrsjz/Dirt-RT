@@ -1,0 +1,54 @@
+#version 460 core
+#extension GL_EXT_ray_tracing : require
+
+#include "/lib/constants.glsl"
+
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+#define FOG_SHADOW_WRITE
+#include "/lib/volume_fog/shadow.glsl"
+#include "/lib/atmosphere/luts.glsl"
+
+layout(binding = 1) uniform accelerationStructureEXT acc;
+layout(location = 6) rayPayloadEXT float blockerDistance;
+#endif
+
+void main() {
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+    ivec2 pixel = ivec2(gl_LaunchIDEXT.xy);
+    bool activeFog = world_type_global == WORLD_OVERWORLD && eye_medium_global == 0u
+        && atmosphereLuts.ready == ATMOSPHERE_READY
+        && all(equal(gl_LaunchSizeEXT, uvec3(FOG_SHADOW_WIDTH, FOG_SHADOW_WIDTH, 1)));
+    vec3 sun = atmosphereLuts.sunDirection;
+    activeFog = activeFog && sun.y >= atmosphereHorizon(atmosphereAltitude(camPos.y + VOLUMETRIC_FOG_DISTANCE));
+    bool header = all(equal(pixel, ivec2(0)));
+    if (!activeFog) {
+        if (header) fogShadowAtlas.frame = uvec2(uint(frame_id), 0u);
+        return;
+    }
+
+    float tilt = radians(SUN_PATH_ROTATION);
+    vec3 arcNormal = vec3(0.0, -sin(tilt), cos(tilt));
+    vec3 axisX = normalize(cross(sun, arcNormal));
+    vec3 axisY = cross(sun, axisX);
+    vec2 solarCamera = vec2(dot(camPos, axisX), dot(camPos, axisY));
+    vec2 centerOffset = round(solarCamera / FOG_SHADOW_TEXEL) * FOG_SHADOW_TEXEL - solarCamera;
+    if (header) {
+        fogShadowAtlas.projectX = vec4(axisX / FOG_SHADOW_DIAMETER, 0.5 - centerOffset.x / FOG_SHADOW_DIAMETER);
+        fogShadowAtlas.projectY = vec4(axisY / FOG_SHADOW_DIAMETER, 0.5 - centerOffset.y / FOG_SHADOW_DIAMETER);
+        fogShadowAtlas.projectZ = vec4(-sun / FOG_SHADOW_TRACE_LENGTH, FOG_SHADOW_NEAR / FOG_SHADOW_TRACE_LENGTH);
+        fogShadowAtlas.frame = uvec2(uint(frame_id), FOG_SHADOW_READY);
+    }
+
+    vec2 uv = (vec2(pixel) + 0.5) / float(FOG_SHADOW_WIDTH);
+    vec2 plane = (uv - 0.5) * FOG_SHADOW_DIAMETER + centerOffset;
+    vec3 relativeOrigin = plane.x * axisX + plane.y * axisY;
+    float depth = 1.0;
+    if (fogShadowColumnInView(relativeOrigin, sun)) {
+        vec3 origin = camPos + relativeOrigin + FOG_SHADOW_NEAR * sun;
+        traceRayEXT(acc, gl_RayFlagsNoOpaqueEXT, 0xFF, 0, 0, 0, origin, 0.002,
+            -sun, FOG_SHADOW_TRACE_LENGTH, 6);
+        depth = clamp(blockerDistance / FOG_SHADOW_TRACE_LENGTH, 0.0, 1.0);
+    }
+    fogShadowAtlas.depth[fogShadowIndex(pixel)] = depth;
+#endif
+}

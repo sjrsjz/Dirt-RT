@@ -7,9 +7,11 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 #include "/lib/common.glsl"
 #include "/lib/settings.glsl"
 #include "/lib/constants.glsl"
+#include "/lib/atmosphere/sun.glsl"
+#include "/lib/post_processing/bloom_reconstruction.glsl"
 #include "/lib/post_processing/tonemap.glsl"
+#include "/lib/debug/view_ids.glsl"
 
-uniform sampler2D colortex1;
 uniform int frameCounter;
 uniform float frameTimeCounter;
 uniform float rainStrength;
@@ -24,6 +26,24 @@ const int NUM_SAMPLES = 128;
 // 曝光曲线: f(x) = ln(k + e^x) - ln(1 + k)
 // 应用于 tonemap 之前作为暗部压缩
 #include "/lib/post_processing/exposure_response.glsl"
+
+float exposureBloomLuma(vec2 uv) {
+    ivec2 size = textureSize(bloomAtlas_Sampler, 0);
+    vec2 texel = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(texel));
+    ivec2 last = size - 1;
+    ivec2 lo = clamp(base, ivec2(0), last);
+    ivec2 hi = clamp(base + 1, ivec2(0), last);
+    vec2 fraction = fract(texel);
+
+    // Recreate the four pixel values the old linear exposure sampler used.
+    // Meter against the original nine-level reconstruction at these points.
+    vec3 row0 = mix(reconstructBloomAtPixel(lo, size),
+        reconstructBloomAtPixel(ivec2(hi.x, lo.y), size), fraction.x);
+    vec3 row1 = mix(reconstructBloomAtPixel(ivec2(lo.x, hi.y), size),
+        reconstructBloomAtPixel(hi, size), fraction.x);
+    return luma(mix(row0, row1, fraction.y));
+}
 
 // One sample per invocation; two balanced reductions replace the serial
 // texture loop and its invocation-local 128-element array.
@@ -47,7 +67,11 @@ void main() {
     float theta = 2.3999632 * i;
     float radius = sqrt((i + 0.5) / float(NUM_SAMPLES));
     vec2 uv = vec2(0.5) + vec2(cos(theta), sin(theta)) * radius * 0.45;
-    float logLuma = log2(max(luma(textureLod(colortex1, uv, 0.0).rgb), 1e-10));
+    #if DEBUG_VIEW_VARIANCE_DIAGNOSTIC
+    float logLuma = log2(1e-10);
+    #else
+    float logLuma = log2(max(exposureBloomLuma(uv), 1e-10));
+    #endif
     vec2 moments = exposureReduce(vec2(logLuma, logLuma * logLuma)) / float(NUM_SAMPLES);
     float mean = moments.x;
     // A negative second central moment is roundoff, not positive variance.
@@ -109,11 +133,5 @@ void main() {
     // --- Save camera matrices ---
     prevRaytracingCamPos = camPos;     // 光线追踪相机 (供下一帧时域 cameraDelta)
     // 从视空间转为世界空间的太阳方向 (供下一帧时域 sunDir)
-    vec3 lightDir = mat3(gbufferModelViewInverse) * sunPosition;
-    // 然后侧转30度，模拟太阳路径旋转 (绕 X 轴旋转)
-    float angle = radians(SUN_PATH_ROTATION);
-    mat3 rotationMatrix = mat3(1.0, 0.0, 0.0,
-                                   0.0, cos(angle), sin(angle),
-                                   0.0, -sin(angle), cos(angle));
-    lightDir_global = normalize(rotationMatrix * lightDir);
+    lightDir_global = worldSunDirection(sunPosition, gbufferModelViewInverse);
 }

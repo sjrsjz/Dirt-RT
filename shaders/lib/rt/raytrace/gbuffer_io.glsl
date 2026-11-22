@@ -122,17 +122,14 @@ void loadPrimarySurfaceGBuffer(uvec2 xy, vec3 ro, vec3 primaryRay,
 }
 
 void writeDiffuseOutput(uvec2 xy, FirstBounceData fb, vec3 L_indirect,
-    vec3 L_direct_0, vec3 L_direct_0_dir, vec3 ro) {
+    MaxEntEncoding direct) {
     MaxEntEncoding combinedMaxEnt = init_maxent();
     float mask = 0.0;
     if (fb.t > -0.5) {
         L_indirect = clamp(L_indirect, 0.0, GI_CLAMP_MAX);
-        L_direct_0 = clamp(L_direct_0, 0.0, 32000.0);
         MaxEntEncoding indMaxEnt = radiance_to_maxent(L_indirect, fb.rd_o);
-        MaxEntEncoding dirMaxEnt = radiance_to_maxent(
-                L_direct_0, L_direct_0_dir);
-        indMaxEnt.CoCg += dirMaxEnt.CoCg;
-        indMaxEnt.maxEntY += dirMaxEnt.maxEntY;
+        indMaxEnt.CoCg += direct.CoCg;
+        indMaxEnt.maxEntY += direct.maxEntY;
         combinedMaxEnt = indMaxEnt;
         mask = 1.0;
     }
@@ -167,7 +164,7 @@ vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
 
 void writeReflectionOutput(uvec2 xy, FirstBounceData fb,
         vec3 indirectContribution, vec3 directIncident,
-        vec3 directIncidentDirection, vec3 firstQLiResponse, vec3 ro) {
+        vec3 directIncidentDirection, vec3 firstQLiResponse, uint virtualNormal) {
     vec3 refl_R = fb.rd_o;
     float refl_vprojdist = fb.reflectionHitDistance;
     SpecularMaxEnt signal = emptySpecularMaxEnt();
@@ -182,7 +179,7 @@ void writeReflectionOutput(uvec2 xy, FirstBounceData fb,
         signal.CoCg += directSignal.CoCg;
         signal = sanitizeSpecularMaxEnt(signal);
     }
-    writeReflMaxEntSample(xy, signal, refl_vprojdist, refl_R);
+    writeReflMaxEntSample(xy, signal, refl_vprojdist, refl_R, virtualNormal);
 }
 
 #if defined(FIRST_LOBE_REFRACTION)
@@ -197,6 +194,7 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
     outputData.pathRoughness = 0.0;
     outputData.transmittance = vec3(1.0);
     outputData.surfaceLight = vec3(0.0);
+    outputData.aerialRadiance = vec3(0.0);
     outputData.endpointValid = false;
     outputData.environment = false;
     outputData.screenCandidate = false;
@@ -220,6 +218,7 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
             float firstEta = nI / nO;
             float firstFresnel = clamp(fresnel(-fb.rd_i, fb.geometry_n,
                 firstEta), 0.0, 1.0);
+            float firstTransmission = (1.0 - firstFresnel) * firstEta * firstEta;
             outputData.endpointRelative = psr.endpoint - ro;
             outputData.refractedDirection = psr.refrDir;
             outputData.geometryNormal = psr.endpointGeometryNormal;
@@ -227,9 +226,9 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
             outputData.diffuseAlbedo = psr.endpointDiffuseAlbedo;
             outputData.roughness = psr.endpointRoughness;
             outputData.pathRoughness = psr.pathRoughness;
-            outputData.transmittance = psr.transmittance
-                * ((1.0 - firstFresnel) * firstEta * firstEta);
+            outputData.transmittance = psr.transmittance * firstTransmission;
             outputData.surfaceLight = psr.endpointLight;
+            outputData.aerialRadiance = psr.aerialRadiance * firstTransmission;
             outputData.endpointValid = psr.endpointValid;
             outputData.environment = psr.environment;
             outputData.screenCandidate = psr.endpointValid

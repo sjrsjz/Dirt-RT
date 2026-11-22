@@ -42,9 +42,11 @@ void main() {
             vec3(0.0), surfaceMotionValid);
         writeDiffuseLightRT(p, MaxEntEncoding(vec4(0, 0, 0.5, 1) * energy,
             vec2(0.125, -0.0625) * energy), energy);
+        mat3 currentRays = mat3(rtInverseViewProjection[0].xyz,
+            rtInverseViewProjection[1].xyz, rtInverseViewProjection[3].xyz);
         prepareDiffuseDenoisedSurfaceReprojection(p, ray * diffuseDistance,
             normal, vec3(0.0), surfaceMotionValid, uint(frame_id),
-            rtPrevViewProjection, mat3(rtModelView), rtProjectionParams);
+            rtPrevViewProjection, currentRays, vec2(resolution_global));
     }
     float reflectEnergy = sky ? 0.0 : 2.0 * energy;
     if (mirrorImpulse != 0)
@@ -67,10 +69,6 @@ def run_variant(ctx, fixture, fast):
     index = tiled_indices(width, height).reshape(height, width)
     stride = ((width + 7) // 8) * ((height + 7) // 8) * 64
     state = frame_state(width, height)
-    projection = np.array([[1.2, 0, 0.001, 0], [0, 1.7, -0.002, 0],
-                           [0, 0, -1.0001, -0.2], [0, 0, -1, 0]], dtype='f4')
-    for offset in (64, 128):
-        state[offset:offset+64] = projection.T.tobytes()
     frame = ctx.buffer(state)
     frame.bind_to_storage_buffer(1)
     buffers = {binding: ctx.buffer(reserve=stride * 16 * planes)
@@ -100,7 +98,10 @@ def run_variant(ctx, fixture, fast):
         textures[name].use(unit)
 
     def compile_compute(entry):
-        source = gl_source(ROOT/'shaders', entry, {'MOMENT_HISTORY_CAP': 4})
+        source = gl_source(ROOT/'shaders', entry, {
+            'MOMENT_HISTORY_CAP': 4,
+            'MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR': 0.0,
+        })
         if not fast:
             source = re.sub(r'^#define MOMENT_FAST_RESPONSE\b.*', '', source, flags=re.M)
         for name, (_, _, _, fmt) in guide_types.items():

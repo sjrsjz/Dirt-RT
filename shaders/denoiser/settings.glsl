@@ -5,6 +5,7 @@
 #define MOMENT_SPECULAR_LAMBDA 0.00025 // Base reflection response before aggregate roughness scaling. [0.0 0.00005 0.0001 0.00025 0.0005 0.001 0.0025 0.005 0.01 0.025 0.1 1.0 2.0]
 #define MOMENT_PROBE_RADIUS 0.25 // Low-resolution disk radius multiplier. [0.25 0.5 0.75 1.0 1.5 2.0]
 #define MOMENT_ROUGHNESS_GATE 8.0 // Roughness compatibility strength. [0.0 0.25 0.5 1.0 2.0 4.0 8.0]
+#define MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR 0.075 // Minimum perceptual roughness for the specular denoiser guide. [0.0 0.01 0.02 0.03 0.04 0.05 0.075]
 #define MOMENT_SPECULAR_RESPONSE_CURVE // Scale response using the aggregate GGX width.
 
 // -- MaxEnt diffuse temporal accumulation --

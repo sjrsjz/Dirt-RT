@@ -5,12 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import struct
 
 import moderngl
 import numpy as np
 
-from audit_post_pipeline import ROOT, frame_state, gl_source
+from audit_post_pipeline import ROOT, frame_state, gl_source, write_frame_camera
 
 
 FIXTURE = r'''#version 430 core
@@ -22,6 +21,7 @@ layout(local_size_x=8, local_size_y=8) in;
 layout(std430, binding=8) readonly buffer Queries { vec4 query[]; };
 layout(std430, binding=9) writeonly buffer Results { vec4 result[]; };
 uniform uint queryCount;
+uniform uint queryEyeMedium;
 uniform bool prepareHistory;
 
 void main() {
@@ -46,10 +46,10 @@ void main() {
     if (p.y != 0u || p.x >= queryCount) return;
     vec4 test = query[p.x];
     vec2 ndc = test.xy / vec2(resolution_global) * 2.0 - 1.0;
-    vec2 slope = (ndc + rtProjectionParams.zw) / rtProjectionParams.xy;
-    vec3 position = viewToWorld * (vec3(slope, -1.0) * test.z);
+    vec3 ray = reconstructPrimaryRayNdc(ndc);
+    vec3 position = ray * (test.z / -dot(normal, ray));
     MaxEntEncoding incident;
-    bool found = readScreenDiffuseCache(position, normal, uint(test.w), incident);
+    bool found = readScreenDiffuseCache(position, normal, uint(test.w), queryEyeMedium, incident);
     vec3 lighting = found ? projectDiffuseLighting(incident, normal, normal,
         -normal, 0.0, vec3(.3, .6, .9), true) : vec3(0.0);
     result[p.x] = vec4(lighting, found ? 1.0 : 0.0);
@@ -67,9 +67,7 @@ def run(ctx, folder):
     sx, sy, jx, jy = 1.2, 1.7, .013, -.015
     projection = np.array([[sx, 0, jx, 0], [0, sy, jy, 0],
                            [0, 0, -1.01, -.2], [0, 0, -1, 0]], dtype='f4')
-    state[:64] = view.T.tobytes()
-    state[64:128] = (projection @ view).T.tobytes()
-    struct.pack_into('4f', state, 384, sx, sy, jx, jy)
+    write_frame_camera(state, projection, view)
     frame = ctx.buffer(state)
     frame.bind_to_storage_buffer(1)
     history = ctx.buffer(reserve=width * height * 16 * 8)
@@ -101,13 +99,31 @@ def run(ctx, folder):
     shader.run(width // 8, height // 8)
     ctx.memory_barrier()
     shader['prepareHistory'].value = False
+    shader['queryEyeMedium'].value = 0
     shader.run((len(tests) + 7) // 8)
     ctx.memory_barrier()
     actual = np.frombuffer(results.read(), dtype='f4').reshape(-1, 4)
     np.testing.assert_array_equal(actual[:, 3], [test[2] for test in tests])
     expected_lighting = np.array([test[3] for test in tests])[:, None] * np.array([.3, .6, .9]) / math.pi
     np.testing.assert_allclose(actual[:, :3], expected_lighting, atol=5e-5)
+    medium_cases = {}
+    for name, previous, current, found in (
+        ('water to water', 1, 1, True),
+        ('air to water', 0, 1, False),
+        ('water to air', 1, 0, False),
+        ('lava to lava', 2, 2, False),
+    ):
+        frame.write(np.array([previous], dtype='<u4').tobytes(), offset=352)
+        shader['queryEyeMedium'].value = current
+        shader.run((len(tests) + 7) // 8)
+        ctx.memory_barrier()
+        sample = np.frombuffer(results.read(), dtype='f4')[:4]
+        assert bool(sample[3]) == found, name
+        np.testing.assert_allclose(sample[:3], expected_lighting[0] if found else 0.0, atol=5e-5)
+        medium_cases[name] = bool(sample[3])
+
     return dict(cases={test[0]: bool(row[3]) for test, row in zip(tests, actual)},
+                medium_cases=medium_cases,
                 max_lighting_error=float(np.max(np.abs(actual[:, :3] - expected_lighting))))
 
 

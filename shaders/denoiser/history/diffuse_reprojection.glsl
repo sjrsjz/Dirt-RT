@@ -32,26 +32,12 @@ float diffuseTemporalCross2(vec2 a, vec2 b) {
     return a.x * b.y - a.y * b.x;
 }
 
-vec3 diffuseTemporalPrimaryRay(vec2 pixel, mat3 currentModelView,
-        vec4 currentProjectionParams) {
-    vec2 safeResolution = max(vec2(resolution_global), vec2(1.0));
-    vec2 inverseScale = vec2(
-        abs(currentProjectionParams.x) > 1e-8
-            ? 1.0 / currentProjectionParams.x : 0.0,
-        abs(currentProjectionParams.y) > 1e-8
-            ? 1.0 / currentProjectionParams.y : 0.0);
-    vec2 viewSlope = (pixel / safeResolution * 2.0 - 1.0
-        + currentProjectionParams.zw) * inverseScale;
-    return transpose(currentModelView)
-        * normalize(vec3(viewSlope, -1.0));
-}
-
 bool diffuseTemporalPlanePoint(vec2 pixel, vec3 currentPosition,
         vec3 surfaceNormal, vec3 cameraDelta,
-        mat3 currentModelView, vec4 currentProjectionParams,
+        mat3 currentRayDirections, vec2 currentResolution,
         out vec3 historySpacePoint) {
-    vec3 rayDirection = diffuseTemporalPrimaryRay(pixel,
-        currentModelView, currentProjectionParams);
+    vec2 ndc = pixel / max(currentResolution, vec2(1.0)) * 2.0 - 1.0;
+    vec3 rayDirection = normalize(currentRayDirections * vec3(ndc, 1.0));
     float denominator = dot(surfaceNormal, rayDirection);
     if (abs(denominator) < 1e-6) return false;
 
@@ -66,7 +52,7 @@ bool diffuseTemporalPlanePoint(vec2 pixel, vec3 currentPosition,
 
 bool buildDiffuseTemporalFootprint(uvec2 currentPixel,
         vec3 currentPosition, vec3 surfaceNormal, vec3 cameraDelta,
-        mat3 currentModelView, vec4 currentProjectionParams,
+        mat3 currentRayDirections, vec2 currentResolution,
         out DiffuseTemporalFootprint footprint) {
     float normalLengthSquared = dot(surfaceNormal, surfaceNormal);
     if (normalLengthSquared < 1e-8) return false;
@@ -97,19 +83,19 @@ bool buildDiffuseTemporalFootprint(uvec2 currentPixel,
     vec3 corner0, corner1, corner2, corner3;
     if (!diffuseTemporalPlanePoint(vec2(pixelMin.x, pixelMin.y),
             currentPosition, footprint.geometryNormal, cameraDelta,
-            currentModelView, currentProjectionParams,
+            currentRayDirections, currentResolution,
             corner0)) return false;
     if (!diffuseTemporalPlanePoint(vec2(pixelMax.x, pixelMin.y),
             currentPosition, footprint.geometryNormal, cameraDelta,
-            currentModelView, currentProjectionParams,
+            currentRayDirections, currentResolution,
             corner1)) return false;
     if (!diffuseTemporalPlanePoint(vec2(pixelMax.x, pixelMax.y),
             currentPosition, footprint.geometryNormal, cameraDelta,
-            currentModelView, currentProjectionParams,
+            currentRayDirections, currentResolution,
             corner2)) return false;
     if (!diffuseTemporalPlanePoint(vec2(pixelMin.x, pixelMax.y),
             currentPosition, footprint.geometryNormal, cameraDelta,
-            currentModelView, currentProjectionParams,
+            currentRayDirections, currentResolution,
             corner3)) return false;
 
     footprint.origin = currentPosition + cameraDelta;
@@ -177,8 +163,8 @@ void invalidatePreparedDiffuseHistory(uvec2 pixel, uint currentFrameId) {
 void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
         vec3 currentPosition, vec3 currentGeometryNormal,
         vec3 cameraDelta, float motionValid, uint currentFrameId,
-        mat4 historyViewProjection, mat3 currentModelView,
-        vec4 currentProjectionParams) {
+        mat4 historyViewProjection, mat3 currentRayDirections,
+        vec2 currentResolution) {
     if (motionValid < 0.5) {
         invalidatePreparedDiffuseHistory(currentPixel, currentFrameId);
         return;
@@ -202,8 +188,8 @@ void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
 
     DiffuseTemporalFootprint footprint;
     if (!buildDiffuseTemporalFootprint(currentPixel, currentPosition,
-            currentGeometryNormal, cameraDelta, currentModelView,
-            currentProjectionParams, footprint)) {
+            currentGeometryNormal, cameraDelta, currentRayDirections,
+            currentResolution, footprint)) {
         invalidatePreparedDiffuseHistory(currentPixel, currentFrameId);
         return;
     }

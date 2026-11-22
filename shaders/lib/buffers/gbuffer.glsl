@@ -15,7 +15,7 @@
 // N=2: vec4(packHalf(trR,trG), packHalf(trB,emR), packHalf(emG,emB), pad)
 // N=3: vec4(packHalf(ltR,ltG), packHalf(ltB,abR), packHalf(abG,abB), pad)
 // The per-frame jittered primary ray is reconstructed from the native RT
-// pixel grid and cached asymmetric projection; it is not stored per pixel.
+// pixel grid and published inverse view-projection; it is not stored per pixel.
 // A negative distance is the sole sky/invalid-surface marker.
 
 // N=0..5 layer constants (semantic)
@@ -41,18 +41,16 @@ vec3 readPrimaryGeometryNormal(uvec2 xy) {
     return decodeNormalU(readPrimaryGeometryWords(xy).x);
 }
 
+vec3 reconstructPrimaryRayNdc(vec2 ndc) {
+    return normalize((rtInverseViewProjection * vec4(ndc, 0.0, 1.0)).xyz);
+}
+
 vec3 reconstructPrimaryRay(uvec2 xy, uvec2 rayResolution) {
     vec2 safeResolution = max(vec2(rayResolution), vec2(1.0));
     // Match raytrace_rgen exactly: the native RT grid uses pixel/resolution.
-    // rtProjectionParams already contains this frame's TAA phase.
+    // The inverse view-projection already contains this frame's TAA phase.
     vec2 ndc = vec2(xy) / safeResolution * 2.0 - 1.0;
-    vec2 projectionScale = rtProjectionParams.xy;
-    vec2 inverseScale = vec2(
-        abs(projectionScale.x) > 1e-8 ? 1.0 / projectionScale.x : 0.0,
-        abs(projectionScale.y) > 1e-8 ? 1.0 / projectionScale.y : 0.0);
-    vec2 viewSlope = (ndc + rtProjectionParams.zw) * inverseScale;
-    vec3 viewRay = normalize(vec3(viewSlope, -1.0));
-    return transpose(mat3(rtModelView)) * viewRay;
+    return reconstructPrimaryRayNdc(ndc);
 }
 
 vec3 reconstructPrimaryRay(uvec2 xy) {

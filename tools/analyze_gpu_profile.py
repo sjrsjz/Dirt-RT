@@ -54,7 +54,7 @@ GROUPS = {
     'overlay': {'passes': [82], 'sources': []},
     'bloom_prepare_and_blur': {'passes': [90, 91, 92, 93], 'sources': []},
     'bloom_reconstruction_and_tonemap': {
-        'passes': [98],
+        'passes': [94, 98],
         'sources': ['lib/post_processing/final.glsl'],
         'investigate': 'Texture filtering work: reduce reconstruction fetches '
                        'while preserving the interpolation kernel and atlas '

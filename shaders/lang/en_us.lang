@@ -14,6 +14,7 @@ screen.MAXENT_SPECULAR_TEMPORAL = Specular Temporal
 screen.BLOOM = Bloom
 screen.EXPOSURE_DISPLAY = Exposure & Display
 screen.ADVANCED = Advanced
+screen.FOG = Volumetric Fog
 screen.DEBUG = Debug
 
 # ===========================================================================
@@ -21,6 +22,8 @@ screen.DEBUG = Debug
 # ===========================================================================
 option.RAY_BOUNCES = Ray Bounces
 option.RAY_BOUNCES.comment = Maximum surfaces visited by each camera path. More bounces preserve deep indirect light and transmission at a direct GPU cost.
+option.TERRAIN_LIGHT_BVH = Terrain Light BVH
+option.TERRAIN_LIGHT_BVH.comment = Importance sample emissive terrain for primary diffuse lighting. Requires Vulkanite LightBVH support.
 
 option.PATH_GUIDING_STRENGTH = Path Guiding Strength
 option.PATH_GUIDING_STRENGTH.comment = MaxEnt guiding strength for diffuse paths and the total MaxEnt+RIS guided probability for radiance-cache probes. Cache probes always retain at least 10% uniform-sphere sampling. Higher values can converge faster in stable scenes; excessive values can increase lag or variance after lighting changes.
@@ -30,6 +33,16 @@ option.SPECULAR_PATH_GUIDING_STRENGTH.comment = Mixes the previous final denoise
 
 option.SUN_PATH_ROTATION = Sun Path Rotation
 option.SUN_PATH_ROTATION.comment = Tilts the apparent sun and moon path around the world X axis like latitude. This changes lighting direction, not day length. 30° is the spring clear-sky calibration reference for the atmosphere.
+
+option.ATMOSPHERE_LUT = Real-Time Atmosphere LUTs
+option.ATMOSPHERE_LUT.comment = Enables Rayleigh and Mie scattering, ozone absorption, and aerial perspective in the Overworld. Turning this off restores the analytic sky.
+
+option.VOLUMETRIC_FOG = Solar Volumetric Fog
+option.VOLUMETRIC_FOG.comment = Half-resolution single scattering from sunlight with soft terrain shadows. Uses the real-time atmosphere LUTs.
+option.VOLUMETRIC_FOG_EXTINCTION = Fog Extinction
+option.VOLUMETRIC_FOG_EXTINCTION.comment = Clear-weather extinction per block at or below sea level. Rain raises the fog density.
+option.VOLUMETRIC_FOG_DISTANCE = Fog Distance
+option.VOLUMETRIC_FOG_DISTANCE.comment = Maximum distance in blocks along the camera ray for local fog integration.
 
 option.END_SKYBOX = End Skybox
 option.END_SKYBOX.comment = Selects the custom rune-ring and nebula sky in the End. Disabling it uses the cheaper atmospheric fallback.
@@ -257,4 +270,6 @@ option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
 option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
 option.MOMENT_PROBE_RADIUS = Response Probe Radius
 option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
+option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = Specular Denoiser Roughness Floor
+option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = Minimum perceptual roughness for the specular denoiser guide, including probe aggregation and spatial filtering. Temporal reprojection reads the material roughness.
 option.MOMENT_SPECULAR_RESPONSE_CURVE = Specular Response Roughness Curve

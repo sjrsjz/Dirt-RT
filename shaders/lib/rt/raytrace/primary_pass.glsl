@@ -41,9 +41,8 @@ void TracePrimaryGBuffer(uvec2 xy, vec3 ro, vec3 rd,
         float nI = inside ? surfaceIor : 1.0;
         float nO = inside ? 1.0 : surfaceIor;
         int cameraMediumBlockID = eyeMedium == 1u ? BLOCK_WATER : 0;
-        MediumResult medium = evalMedium(t, rd, ro.y, inside,
-                cameraMediumBlockID, vec3(1.0), 0.0,
-                fogColor, globalEmission);
+        MediumResult medium = evalCameraMedium(t, rd, ro.y, inside,
+            cameraMediumBlockID, fogColor, globalEmission);
         recordFirstBounceGBuffer(hitPosition, ro, macroNormal,
             geometryNormal, macroNormal, surf, materialID, rd, rd, t,
             nI, nO, -1, medium.emission, medium.absorption, fb);

@@ -1,6 +1,7 @@
 #include "/denoiser/history/specular_geometry.glsl"
 #include "/denoiser/core/state.glsl"
 #include "/denoiser/core/geometry.glsl"
+#include "/lib/pbr/ggx.glsl"
 #ifdef MOMENT_FAST_RESPONSE
 #include "/denoiser/history/lobe_history.glsl"
 #endif
@@ -34,14 +35,26 @@ bool momentEnvironmentHit(float t) {
     return t >= min(VPROJDIST_SKY, 65504.0) * 0.99;
 }
 
+bool momentDeltaReflection(float roughness) {
+    return roughness <= sqrt(SPECULAR_DELTA_ALPHA);
+}
+
 MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         MaxEntGeometry center, vec3 cameraDelta, float hit, bool virtualMotion,
-        float effectiveRoughness) {
+        float effectiveRoughness, vec3 previousVirtualPoint, vec3 virtualNormal) {
     if (!all(greaterThanEqual(uv, vec2(0.0))) || !all(lessThanEqual(uv, vec2(1.0))))
         return momentEmptyReflectionHistory();
     if (virtualMotion && hit <= 0.0) return momentEmptyReflectionHistory();
+    bool mirror = virtualMotion && momentDeltaReflection(center.roughness);
+    bool environment = momentEnvironmentHit(hit);
+    float targetVirtualDepth = dot(previousVirtualPoint, virtualNormal);
 
     vec2 position = uv * vec2(resolution_global);
+    // A matrix round trip can leave an exact RT pixel a few FP32 ULPs away.
+    // Suppress the resulting tiny bilinear taps into neighboring history.
+    vec2 nearest = round(position);
+    vec2 roundoff = (4.0 * 1.192092896e-7) * vec2(resolution_global);
+    position = mix(position, nearest, lessThanEqual(abs(position - nearest), roundoff));
     ivec2 base = ivec2(floor(position));
     vec2 f = fract(position);
     uint material = specularHistoryMaterialSignature(center.materialID);
@@ -64,7 +77,8 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         uint previousMaterial;
         unpackMaxEntHistoryNormalMaterial(geometry.z, normal, previousMaterial);
         if (previousMaterial != material || dot(center.normal, normal) <= 0.0) continue;
-        vec3 historyPosition = decodeNormalU(geometry.y) * distance - cameraDelta;
+        vec3 previousRay = decodeNormalU(geometry.y);
+        vec3 historyPosition = previousRay * distance - cameraDelta;
         if (abs(dot(historyPosition - center.position, center.normal)) > depthThreshold)
             continue;
         if (!virtualMotion && !momentReflectionFootprint(pixel, historyPosition)) continue;
@@ -72,7 +86,23 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         vec2 tracking = unpackHalf2x16(geometry.w);
         if (any(isnan(tracking)) || any(isinf(tracking))) continue;
         if (virtualMotion && (tracking.x <= 0.0
-                || momentEnvironmentHit(tracking.x) != momentEnvironmentHit(hit))) continue;
+                || momentEnvironmentHit(tracking.x) != environment)) continue;
+        if (mirror) {
+            if (!momentDeltaReflection(tracking.y)) continue;
+            if (!environment) {
+                // Compare in the virtual hit plane. Nearby grazing rays may
+                // have very different radial hit distances on this plane.
+                float planeCosine = dot(previousRay, virtualNormal);
+                if ((targetVirtualDepth - distance * planeCosine) * planeCosine <= 0.0) continue;
+                float tapDepth = (distance + tracking.x) * planeCosine;
+                float depthScale = max(abs(tapDepth), abs(targetVirtualDepth));
+                float error = abs(tapDepth - targetVirtualDepth);
+                // Allow for the ray origin bias and FP16 hit-distance rounding.
+                float tolerance = 0.002 + 0.002 * depthScale;
+                w *= 1.0 - smoothstep(tolerance, tolerance + 0.05 * depthScale, error);
+                if (w <= 1e-8) continue;
+            }
+        }
         MomentState r = momentRead(reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)]);
         MomentState s = momentRead(reflectBuffer.data[addr(SPEC_N_HISTMETA, xy)]);
         if (!momentValid(r) || !momentValid(s)) continue;
@@ -91,7 +121,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         compatibilityMass += w * compatibility;
     }
 
-    if (raw.mass <= 1e-6 || (virtualMotion && raw.mass < 0.999))
+    if (raw.mass <= 1e-6 || (virtualMotion && !mirror && raw.mass < 0.999))
         return momentEmptyReflectionHistory();
     float inverse = 1.0 / raw.mass;
     return MomentReflectionHistory(momentAverage(raw), momentAverage(filtered),
@@ -99,7 +129,8 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         clamp(compatibilityMass * inverse, 0.0, 1.0));
 }
 
-MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry center, float hit) {
+MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry center,
+        float hit, uint packedVirtualNormal) {
     vec3 motion;
     float valid;
     readSurfaceMotion(pixel, motion, valid);
@@ -107,6 +138,16 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
 
     vec3 cameraDelta = camPos - prevRaytracingCamPos - motion;
     vec3 ray = maxentSafeNormalize(center.position, vec3(0.0, 0.0, -1.0));
+    if (momentDeltaReflection(center.roughness)) {
+        bool environment = momentEnvironmentHit(hit);
+        vec3 virtualPoint = ray * (center.distance + hit) + cameraDelta;
+        vec4 previousTarget = environment ? vec4(ray, 0.0) : vec4(virtualPoint, 1.0);
+        vec3 virtualNormal = packedVirtualNormal != 0u ? unpackSpecularVirtualNormal(packedVirtualNormal)
+            : maxentSafeNormalize(virtualPoint, ray);
+        return momentGatherReflection(maxentProjectPrevious(previousTarget), pixel,
+            center, cameraDelta, hit, true, -1.0, virtualPoint, virtualNormal);
+    }
+
     float noV = clamp(abs(dot(center.normal, ray)), 0.0, 1.0);
     float scale = momentDominantFactor(noV, center.roughness);
     float effectiveRoughness = -1.0;
@@ -116,10 +157,10 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
 
     vec2 surfaceUv = maxentProjectPrevious(center.position, cameraDelta);
     MomentReflectionHistory surface = momentGatherReflection(surfaceUv, pixel,
-        center, cameraDelta, hit, false, effectiveRoughness);
+        center, cameraDelta, hit, false, effectiveRoughness, vec3(0.0), vec3(0.0));
     vec2 virtualUv = maxentProjectPrevious(ray * (center.distance + hit * scale), cameraDelta);
     MomentReflectionHistory virt = momentGatherReflection(virtualUv, pixel,
-        center, cameraDelta, hit, true, effectiveRoughness);
+        center, cameraDelta, hit, true, effectiveRoughness, vec3(0.0), vec3(0.0));
 
     // Use Dirt RT's surface and reflected virtual footprints. Camera motion
     // and hit-distance agreement act on history coverage, not on stored q.
@@ -137,11 +178,6 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
             * float(resolution_global.y) / max(center.distance, 1e-4);
         hitConfidence *= 1.0 - smoothstep(0.0, radius + 0.25, uvError);
     }
-    if (center.roughness == 0.0) {
-        virt.coverage *= hitConfidence;
-        return virt;
-    }
-
     vec3 previousRay = maxentSafeNormalize(center.position + cameraDelta, ray);
     float halfAngle = max(atan(maxentSpecLobeTanHalfAngle(center.roughness,
         MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION)), 1.5 / 255.0);
@@ -169,12 +205,13 @@ void main() {
     if (any(greaterThanEqual(p, resolution_global))) return;
     MaxEntGeometry geometry = maxentLoadGeometry(p);
     SpecularMaxEnt noisy;
-    float hitDistance, unused;
-    readReflMaxEnt(p, noisy, hitDistance, unused);
+    float hitDistance;
+    uint virtualNormal;
+    readReflMaxEntSample(p, noisy, hitDistance, virtualNormal);
     MomentState raw = geometry.valid ? MomentState(noisy.maxEntY, noisy.CoCg, noisy.maxEntY.w, 1.0)
         : momentEmpty();
     MomentReflectionHistory history = geometry.valid
-        ? momentReprojectReflection(p, geometry, hitDistance) : momentEmptyReflectionHistory();
+        ? momentReprojectReflection(p, geometry, hitDistance, virtualNormal) : momentEmptyReflectionHistory();
 
     imageStore(colorimg6, ivec2(p), momentPack(raw));
     imageStore(colorimg4, ivec2(p), momentPack(history.raw));

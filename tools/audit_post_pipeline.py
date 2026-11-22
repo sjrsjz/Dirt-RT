@@ -8,6 +8,7 @@ import argparse
 import ctypes
 import ctypes.util
 from functools import lru_cache
+from math import ceil
 import os
 import json
 import re
@@ -72,17 +73,31 @@ def gl_source(root, entry, defines=None):
     return '#version 430 core\n#define MC_GL_NV_gpu_shader5 1\n' + source
 
 
+def write_frame_camera(data, projection, view=None):
+    if view is None:
+        view = np.eye(4, dtype='f4')
+    view = np.asarray(view, dtype='f4')
+    projection = np.asarray(projection, dtype='f4')
+    view_projection = projection @ view
+    data[:64] = view.T.tobytes()
+    data[64:128] = view_projection.T.tobytes()
+    data[128:192] = view_projection.T.tobytes()
+    data[192:256] = np.linalg.inv(view_projection).T.tobytes()
+    struct.pack_into('4f', data, 384, projection[0, 0], projection[1, 1],
+                     projection[0, 2], projection[1, 2])
+
+
 def frame_state(width, height):
     data = bytearray(1024)
-    for offset in range(0, 256, 64):
-        data[offset:offset+64] = np.eye(4, dtype='f4').tobytes()
+    projection = np.array([[1.2, 0., .001, 0.], [0., 1.7, -.002, 0.],
+                           [0., 0., -1.0001, -.2], [0., 0., -1., 0.]], dtype='f4')
+    write_frame_camera(data, projection)
     struct.pack_into('3f', data, 256, 0, 1, 0)
     for offset in (268, 284, 368, 372):
         struct.pack_into('f', data, offset, 1.0)
     struct.pack_into('f', data, 300, 2.0)
     struct.pack_into('2I2i', data, 336, width, height, 0, 3)
     struct.pack_into('2f', data, 356, 0.2, 0.4)
-    struct.pack_into('4f', data, 384, 1.2, 1.7, 0.001, -0.002)
     return data
 
 
@@ -116,33 +131,105 @@ def timed_pair(ctx, runners, trials=31, repetitions=1, preparations=None):
     return result
 
 
+def bloom_scratch_size(tree, width, height):
+    properties = tree / 'shaders.properties'
+    if not properties.is_file():
+        return width, height
+    directive = re.search(r'^image\.bloomBlur\s*=([^\r\n]+)',
+                          properties.read_text(encoding='utf-8-sig'), re.M)
+    if directive is None:
+        return width, height
+    fields = directive[1].split()
+    return tuple(max(1, int(extent * float(scale)))
+                 for extent, scale in zip((width, height), fields[-2:]))
+
+
+def dispatch_size(shader, source, width, height):
+    relative = re.search(r'const vec2 workGroupsRender\s*=\s*vec2\(([^,]+),([^\)]+)\)', source)
+    scale = tuple(map(float, relative.groups())) if relative else (1.0, 1.0)
+    local = compute_group_size(shader)
+    return tuple(ceil(extent * ratio / group)
+                 for extent, ratio, group in zip((width, height), scale, local))
+
+
 def bloom(ctx, trees, width, height):
     rng = np.random.default_rng(419)
     data = np.exp(rng.uniform(-4, 15, (height, width, 4))).astype('f4')
-    data[0, 0, :3] = [np.nan, np.inf, -np.inf]
+    # The pyramid has already sanitized L0. Include invalid values in a level
+    # that both implementations actually send through the Gaussian kernel.
+    if min(width, height) >= 4:
+        data[height - (height >> 1), width - (width >> 1), :3] = [np.nan, np.inf, -np.inf]
     result = []
+    full_size = (width, height)
+    scratch_sizes = [bloom_scratch_size(tree, width, height) for tree in trees]
     for axis, entry in enumerate(('composite92.csh', 'composite93.csh')):
         srcname, dstname = ('bloomAtlas', 'bloomBlur') if axis == 0 else ('bloomBlur', 'bloomAtlas')
-        src = ctx.texture((width, height), 4, data.tobytes(), dtype='f4')
-        shaders = [ctx.compute_shader(gl_source(tree, entry)) for tree in trees]
-        outputs = [ctx.texture((width, height), 4, dtype='f4') for _ in trees]
-        runners = []
-        for shader, output in zip(shaders, outputs):
-            shader[srcname].value = 0; shader[dstname].value = 1
-            def run(shader=shader, output=output):
+        outputs, resources, runners = [], [], []
+        for tree, scratch_size in zip(trees, scratch_sizes):
+            source = gl_source(tree, entry)
+            shader = ctx.compute_shader(source)
+            groups = dispatch_size(shader, source, width, height)
+            scratch_data = data[height - scratch_size[1]:, width - scratch_size[0]:]
+            src_size, dst_size = (full_size, scratch_size) if axis == 0 else (scratch_size, full_size)
+            src = ctx.texture(src_size, 4, (data if axis == 0 else scratch_data).tobytes(), dtype='f4')
+            output = ctx.texture(dst_size, 4, (scratch_data if axis == 0 else data).tobytes(), dtype='f4')
+            resources.extend((shader, src, output))
+            outputs.append(output)
+            shader[srcname].value = 0
+            shader[dstname].value = 1
+
+            def run(shader=shader, src=src, output=output, groups=groups):
                 src.bind_to_image(0, read=True, write=False)
                 output.bind_to_image(1, read=False, write=True)
-                groups = ((width+255)//256, height) if axis == 0 else (width, (height+255)//256)
-                shader.run(*groups); ctx.memory_barrier()
+                shader.run(*groups)
+                ctx.memory_barrier()
+
             runners.append(run)
         timing = timed_pair(ctx, runners)
-        av, bv = [np.frombuffer(o.read(), dtype='f4') for o in outputs]
-        error = np.max(np.abs(av-bv) / np.maximum(1.0, np.abs(av)))
-        assert np.all(np.isfinite(bv)) and error < 3e-6, float(error)
+        images = [np.frombuffer(o.read(), dtype='f4').reshape(o.height, o.width, 4) for o in outputs]
+        start_level = 1 if axis == 0 and any(size != full_size for size in scratch_sizes) else 0
+        error = 0.0
+        for level in range(start_level, 9):
+            lw, lh = width >> (level + 1), height >> (level + 1)
+            if lw == 0 or lh == 0:
+                continue
+            ax, ay = width - (width >> level), height - (height >> level)
+            levels = []
+            for image in images:
+                x, y = ax - (width - image.shape[1]), ay - (height - image.shape[0])
+                levels.append(image[y:y+lh, x:x+lw, :3])
+            av, bv = levels
+            assert np.isfinite(bv).all()
+            error = max(error, float(np.max(np.abs(av-bv) / np.maximum(1.0, np.abs(av)))))
+        assert error < 3e-6, error
         row = {'entry': entry, **timing, 'max_scaled_error': float(error)}
         result.append(row); print(json.dumps(row), flush=True)
-        for resource in shaders + outputs + [src]: resource.release()
+        for resource in resources: resource.release()
     return result
+
+
+def render_legacy_meter_input(ctx, tree, atlas):
+    program = ctx.program(vertex_shader='''#version 430 core
+        void main() {
+            vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+            gl_Position = vec4(2.0 * p - 1.0, 0.0, 1.0);
+        }''', fragment_shader=gl_source(tree, 'composite98.fsh'))
+    program['colortex0'].value = 0
+    program['bloomAtlas_Sampler'].value = 0
+    atlas.use(0)
+    color = ctx.texture(atlas.size, 4, dtype='f4')
+    bloom = ctx.texture(atlas.size, 4, dtype='f4')
+    bloom.filter = (moderngl.LINEAR, moderngl.LINEAR)
+    bloom.repeat_x = bloom.repeat_y = False
+    frame = ctx.buffer(frame_state(*atlas.size))
+    frame.bind_to_storage_buffer(1)
+    framebuffer = ctx.framebuffer([color, bloom])
+    framebuffer.use()
+    vao = ctx.vertex_array(program, [])
+    vao.render(vertices=3)
+    ctx.finish()
+    for resource in (vao, framebuffer, frame, color, program): resource.release()
+    return bloom
 
 
 def exposure(ctx, trees):
@@ -152,10 +239,18 @@ def exposure(ctx, trees):
     src = ctx.texture((width, height), 3, data.tobytes(), dtype='f4')
     src.filter = (moderngl.LINEAR, moderngl.LINEAR); src.use(0)
     shaders = [ctx.compute_shader(gl_source(tree, 'composite99.csh')) for tree in trees]
+    legacy = [tree for tree, shader in zip(trees, shaders) if 'colortex1' in shader]
+    mixed_sources = bool(legacy) and len(legacy) < len(shaders)
+    legacy_input = render_legacy_meter_input(ctx, legacy[0], src) if mixed_sources else src
+    legacy_input.use(1)
     buffers = [ctx.buffer(frame_state(width, height)) for _ in trees]
     runners = []
     for shader, buffer in zip(shaders, buffers):
-        for name, value in dict(colortex1=0, frameCounter=1, frameTimeCounter=2.125,
+        if 'colortex1' in shader:
+            shader['colortex1'].value = 1
+        if 'bloomAtlas_Sampler' in shader:
+            shader['bloomAtlas_Sampler'].value = 0
+        for name, value in dict(frameCounter=1, frameTimeCounter=2.125,
                 rainStrength=0.7, wetness=0.8, viewWidth=float(width), viewHeight=float(height),
                 sunPosition=(1., 2., 3.)).items():
             shader[name].value = value
@@ -179,6 +274,7 @@ def exposure(ctx, trees):
            'wetness_exponential_response': 'passed'}
     print(json.dumps(row), flush=True)
     for resource in shaders + buffers + [src]: resource.release()
+    if mixed_sources: legacy_input.release()
     return row
 
 

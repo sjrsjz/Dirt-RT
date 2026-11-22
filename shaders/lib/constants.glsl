@@ -4,6 +4,10 @@
 const float PI = 3.141592654;
 const float LOG2_E = 1.44269504089; // 1/ln(2), for exp(x)=exp2(x*LOG2_E)
 const float SunDivMoon = 1000;
+const float SKY_SUN_IRRADIANCE = 1125.0;
+const float SKY_MOON_IRRADIANCE = SKY_SUN_IRRADIANCE * 0.0001;
+const float EARTH_SUN_ANGULAR_RADIUS_TAN = 0.00465;
+const float RT_MAX_TRACE_DISTANCE = 2048.0;
 const int MaxRay = RAY_BOUNCES;
 // FIREFLY_SUPPRESSION_MULTIPLIER — now a #define in settings.glsl
 const int REFLECTION = 1;

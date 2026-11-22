@@ -23,6 +23,7 @@ struct PSRResolveData {
     float pathRoughness;
     vec3 transmittance;
     vec3 surfaceLight;
+    vec3 aerialRadiance;
     bool endpointValid;
     bool environment;
     bool screenCandidate;
@@ -40,8 +41,10 @@ void writePSRResolve(uvec2 xy, PSRResolveData p) {
         packHalf2x16(clamp(p.diffuseAlbedo.rg, vec2(0.0), vec2(65504.0))),
         packHalf2x16(clamp(vec2(p.diffuseAlbedo.b, p.roughness),
             vec2(0.0), vec2(65504.0))));
+    vec3 aerial = clamp(p.aerialRadiance, vec3(0.0), vec3(65504.0));
     refractBuffer.data[addr(REFR_N_META, xy)] = uvec4(flags,
-        floatBitsToUint(p.pathRoughness), 0u, 0u);
+        floatBitsToUint(p.pathRoughness), packHalf2x16(aerial.rg),
+        packHalf2x16(vec2(aerial.b, 0.0)));
     refractBuffer.data[addr(REFR_N_TRANSPORT, xy)] = uvec4(
         packHalf2x16(clamp(p.transmittance.rg, vec2(0.0), vec2(8.0))),
         packHalf2x16(clamp(vec2(p.transmittance.b, p.surfaceLight.r),
@@ -71,6 +74,7 @@ PSRResolveData readPSRResolve(uvec2 xy) {
     p.pathRoughness = uintBitsToFloat(metadata.y);
     p.transmittance = max(vec3(transRG, transBLightR.x), vec3(0.0));
     p.surfaceLight = max(vec3(transBLightR.y, lightGB), vec3(0.0));
+    p.aerialRadiance = vec3(unpackHalf2x16(metadata.z), unpackHalf2x16(metadata.w).x);
     p.endpointValid = (metadata.x & 1u) != 0u;
     p.environment = (metadata.x & 2u) != 0u;
     p.screenCandidate = (metadata.x & 4u) != 0u;

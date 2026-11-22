@@ -34,12 +34,15 @@ vec3 maxentSafeNormalize(vec3 v, vec3 fallback) {
     return l2 > 1e-20 ? v * inversesqrt(l2) : fallback;
 }
 
-vec2 maxentProjectPrevious(vec3 currentRelativePosition, vec3 cameraDelta) {
-    vec4 clip = rtPrevViewProjection *
-        vec4(currentRelativePosition + cameraDelta, 1.0);
+vec2 maxentProjectPrevious(vec4 previousRelativePosition) {
+    vec4 clip = rtPrevViewProjection * previousRelativePosition;
     if (clip.w <= 1e-8 || any(isnan(clip)) || any(isinf(clip)))
         return vec2(-2.0);
     return clip.xy / clip.w * 0.5 + 0.5;
+}
+
+vec2 maxentProjectPrevious(vec3 currentRelativePosition, vec3 cameraDelta) {
+    return maxentProjectPrevious(vec4(currentRelativePosition + cameraDelta, 1.0));
 }
 
 float maxentSpecLobeTanHalfAngle(float roughness, float volumeFraction) {

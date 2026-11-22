@@ -23,6 +23,9 @@
 #include "/lib/buffers/radiance_cache.glsl"
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+#include "/lib/volume_fog/composite.glsl"
+#endif
 #include "/lib/lighting/maxent.glsl"
 #include "/lib/lighting/specular_maxent.glsl"
 #include "/lib/lighting/diffuse_maxent.glsl"
@@ -136,19 +139,23 @@ void main() {
         rdVal = pixelPrimaryRay;
         readLightAbs(GEO_N_LIGHTABS, xy, lightVal_unused, absorptionVal);
 
-        setSkyVars();
-        vec3 sky = sampleSky(camPos.y, rdVal, -lightDir_global);
+        setSkyVars(world_type_global);
+        vec3 incomingSun = -skySunDirection();
+        vec3 sky = sampleSky(camPos.y, rdVal, incomingSun);
         // The ray buffer is intentionally sampled on its native grid rather
         // than assuming texel centres. Derivatives describe that grid's pixel
         // footprint and are used only to area-filter the finite solar disc.
-        vec3 pointSunDisc = sampleSkySunDisc(camPos.y, rdVal, -lightDir_global);
+        vec3 pointSunDisc = sampleSkySunDisc(camPos.y, rdVal, incomingSun);
         vec3 filteredSunDisc = sampleSkySunDiscFiltered(
             camPos.y,
             rdVal,
-            -lightDir_global,
+            incomingSun,
             primaryRayDx,
             primaryRayDy);
         sky = max(sky - pointSunDisc + filteredSunDisc, vec3(0.0));
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+        if (fogFrameReady()) sky = compositeFogSky(sky, xy, rdVal);
+#endif
         fragColor.xyz = absorptionVal * sky + emisVal;
         #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_MEDIUM_EMISSION
         vec3 transmissionAlbedoUnused;
@@ -206,12 +213,16 @@ void main() {
     // Final lighting decomposition (0-7).
     // ---------------------------------------------------------------------
     #if DEBUG_VIEW == DEBUG_VIEW_OUTPUT_COMPOSITE
-    fragColor.xyz = absorptionVal
-            * (diffuseLighting
-                + refractionLighting * transAlbedo
-                + specularLighting
-                + lightVal)
-            + emisVal;
+    vec3 surfaceRadiance = diffuseLighting + refractionLighting * transAlbedo
+        + specularLighting + lightVal;
+#if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+    if (fogFrameReady()) {
+        fragColor.xyz = compositeFogSurface(surfaceRadiance, xy, rdVal, primaryDistance);
+    } else
+#endif
+    {
+        fragColor.xyz = absorptionVal * surfaceRadiance + emisVal;
+    }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_OUTPUT_DIFFUSE_LIGHTING
     // Material-applied diffuse transport. First-hit NEE is already included.

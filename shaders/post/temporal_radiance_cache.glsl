@@ -187,7 +187,9 @@ void main() {
     RadianceCacheAddress address = radianceCacheAddressForPoolVoxel(
         linearIndex, camPos, worldVoxel);
     if (address.token >= RC_LOCKED_TOKEN) return;
-    uint frameStamp = uint(max(frame_id, 0));
+    uint frameStamp = uint(frame_id);
+    // The ray update visits only bricks pinned for the current frame.
+    if (rcLoad(rcMetaAddress(address.slot, RC_META_PIN_FRAME)) != rcFrameTag(frameStamp)) return;
     bool hasHistory = radianceCacheResolvedPoolAddressHasHistory(
         address, frameStamp);
     if (hasHistory && !radianceCacheShouldUpdate(worldVoxel, frameStamp)) return;

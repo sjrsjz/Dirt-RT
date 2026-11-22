@@ -47,6 +47,7 @@ struct PSRResult {
     float endpointRoughness;
     vec3 endpointLight;
     vec3 transmittance;
+    vec3 aerialRadiance;
     bool endpointValid;
     bool environment;
 };

@@ -31,6 +31,12 @@ MaxEntEncoding radiance_to_maxent(vec3 color, vec3 dir)
     return result;
 }
 
+vec3 maxent_total_rgb(MaxEntEncoding encoded) {
+    float y = encoded.maxEntY.w;
+    float t = y - encoded.CoCg.y;
+    return vec3(t + encoded.CoCg.x, y + encoded.CoCg.y, t - encoded.CoCg.x);
+}
+
 vec3 project_maxent_irradiance(MaxEntEncoding encoded, vec3 N)
 {
     float total_omega = encoded.maxEntY.w;
@@ -39,14 +45,7 @@ vec3 project_maxent_irradiance(MaxEntEncoding encoded, vec3 N)
     float irradiance = maxent_irradiance(encoded.maxEntY, N);
     float attenuation = irradiance / total_omega;
 
-    float Y  = total_omega;
-    float Co = encoded.CoCg.x;
-    float Cg = encoded.CoCg.y;
-
-    float t = Y - Cg;
-    vec3 total_RGB = vec3(t + Co, Y + Cg, t - Co);
-
-    return max(total_RGB * attenuation, vec3(0.0));
+    return max(maxent_total_rgb(encoded) * attenuation, vec3(0.0));
 }
 
 // Decoder-only feasibility handling. Never project the stored/filterable
