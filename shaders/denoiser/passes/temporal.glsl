@@ -9,7 +9,6 @@
 
 layout(local_size_x = 16, local_size_y = 16) in;
 #if MOMENT_SPECULAR
-uniform usampler2D colortex4;
 uniform usampler2D colortex6;
 layout(rgba32ui) uniform writeonly uimage2D colorimg5;
 #else
@@ -18,12 +17,15 @@ layout(rgba32ui) uniform writeonly uimage2D colorimg4;
 
 #ifdef MOMENT_FAST_RESPONSE
 #include "/denoiser/core/full_guide.glsl"
+#if MOMENT_SPECULAR
+#include "/denoiser/core/probe.glsl"
+#endif
 uniform usampler2D momentProbeGuideSampler;
 uniform usampler2D momentResponseSampler;
 
 float momentUpsampleResponse(ivec2 p, ivec2 size) {
 #if MOMENT_SPECULAR
-    if (MOMENT_SPECULAR_LAMBDA <= 0.0) return 0.0;
+    if (!momentMatchedProbeEnabled()) return 0.0;
 #else
     if (MOMENT_DIFFUSE_LAMBDA <= 0.0) return 0.0;
 #endif
@@ -55,7 +57,7 @@ void main() {
     ivec2 p = ivec2(pixel);
 #if MOMENT_SPECULAR
     MomentState current = momentRead(texelFetch(colortex6, p, 0));
-    MomentState old = momentRead(texelFetch(colortex4, p, 0));
+    MomentState old = momentRead(reflectBuffer.data[addr(SPEC_N_LIGHT, pixel)]);
     vec2 guide = uintBitsToFloat(reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, pixel)].xy);
     float coverage = guide.x;
 #else
@@ -96,6 +98,8 @@ void main() {
     debugWriteSpecularGateState(pixel, vec4(0.0), 0.0, valid ? alpha : -1.0);
 #elif !defined(MOMENT_FAST_RESPONSE)
     debugWriteSpecularGateStateInvalid(pixel);
+#elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_ESTIMATOR_VARIANCE
+    if (!momentMatchedProbeEnabled()) debugWriteSpecularGateStateInvalid(pixel);
 #endif
 #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_PREPARED_MONTE_CARLO_VARIANCE
     debugWriteSpecularPreparedMonteCarloStandardDeviation(pixel,

@@ -23,17 +23,20 @@ ROOT = Path(__file__).resolve().parents[1]
 # Composite ranges for the current shaderpack schedule.
 SPATIAL_FILTER_SOURCES = ['denoiser/passes/spatial_pass.glsl',
                         'denoiser/core/spatial.glsl',
-                        'denoiser/models/spatial_model.glsl',
-                        'denoiser/models/spatial_diffuse_model.glsl']
+                        'denoiser/models/spatial_probe_model.glsl',
+                        'denoiser/models/spatial_full_model.glsl']
 GROUPS = {
     'moment_guide_prepare': {'passes': [50],
                              'sources': ['denoiser/passes/prepare.glsl']},
-    'moment_probe_reduce': {'passes': [51, 66],
+    'moment_probe_reduce': {'passes': [51, 67],
                             'sources': ['denoiser/passes/reduce.glsl']},
-    'moment_probe_spatial': {'passes': [*range(52, 57), *range(67, 72)],
+    'moment_probe_spatial': {'passes': [*range(52, 57), *range(68, 72)],
                              'sources': SPATIAL_FILTER_SOURCES},
-    'moment_light_response': {'passes': [57, 73],
-                              'sources': ['denoiser/passes/compare.glsl']},
+    # The specular comparison is fused into its last spatial pass.
+    'moment_light_response': {'passes': [57, 72],
+                              'sources': ['denoiser/passes/compare.glsl',
+                                          'denoiser/passes/spatial_pass.glsl',
+                                          'denoiser/core/probe.glsl']},
     'moment_raw_temporal': {'passes': [58, 74],
                             'sources': ['denoiser/passes/temporal.glsl']},
     'moment_spatial_fixed': {'passes': [59, 60, 61, 75, 76, 77],
@@ -43,7 +46,7 @@ GROUPS = {
     'moment_diffuse_publish': {'passes': [65],
                                'sources': ['denoiser/passes/publish.glsl']},
     'moment_specular_reprojection': {
-        'passes': [72],
+        'passes': [66],
         'sources': ['denoiser/passes/reproject_specular.glsl'],
     },
     'specular_publish_and_lighting': {

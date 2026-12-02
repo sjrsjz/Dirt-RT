@@ -166,6 +166,10 @@ suffix.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = \ 像素
 # ===========================================================================
 # MaxEnt 镜面时域
 # ===========================================================================
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = 虚像历史拒绝
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = 启用虚像历史的反射命中校验和置信度降权。关闭后可按有效样本的部分覆盖率复用虚像历史，便于对照测试。两种模式都执行主表面和运动校验。
+value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.0 = 关
+value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.1 = 开
 option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = 解遮挡阈值
 option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = 重投影表面的相对平面距离容差。降低会拒绝更多历史，提高则可能使历史越过薄小几何体。
 
@@ -277,17 +281,15 @@ value.DEBUG_VIEW.62 = 【运动】主表面屏幕速度
 option.MOMENT_HISTORY_CAP = 原始时域有效样本上限
 option.MOMENT_HISTORY_CAP.comment = 计算原始时域混合权重时使用的有效样本数上限。
 option.MOMENT_FAST_RESPONSE = 快速光响应
-option.MOMENT_FAST_RESPONSE.comment = 比较当前帧滤波后的 4×4 探针和聚合后的重投影历史。
+option.MOMENT_FAST_RESPONSE.comment = 在 4×4 探针上检测光照变化。镜面探针对当前和重投影历史使用同一套漫反射滤波。
 option.MOMENT_DIFFUSE_LAMBDA = 漫反射响应 λ
 option.MOMENT_DIFFUSE_LAMBDA.comment = 控制漫反射光照变化检测对估计噪声的敏感度。提高此值可在光照变化时增大当前帧权重。设为 0 时关闭漫反射的快速响应。
 option.MOMENT_SPECULAR_LAMBDA = 镜面响应 λ
-option.MOMENT_SPECULAR_LAMBDA.comment = 控制镜面光照变化检测的基础敏感度。提高此值可减轻历史拖影，也可能留下更多噪声。设为 0 时关闭镜面的快速响应。
+option.MOMENT_SPECULAR_LAMBDA.comment = 控制各粗糙度下镜面光照变化检测的敏感度。提高此值可减轻历史拖影，也可能留下更多噪声。设为 0 时关闭镜面的快速响应。
 option.MOMENT_PROBE_RADIUS = 响应探针半径倍率
 option.MOMENT_PROBE_RADIUS.comment = 缩放比较当前与历史光照时使用的低分辨率采样半径。数值越高，采样覆盖的区域越大。
 suffix.MOMENT_PROBE_RADIUS = ×
 option.MOMENT_ROUGHNESS_GATE = 镜面粗糙度拒绝
-option.MOMENT_ROUGHNESS_GATE.comment = 提高此值可降低粗糙度不同的样本在镜面历史比较和空间滤波中的权重。设为 0 时取消粗糙度惩罚。
+option.MOMENT_ROUGHNESS_GATE.comment = 提高此值可加强全分辨率镜面空域的粗糙度拒绝，并在重投影前后材质粗糙度变化时降低历史权重。
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = 镜面降噪粗糙度下限
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = 镜面降噪引导使用的最小感知粗糙度，适用于探针聚合和空间滤波。时域重投影读取材质粗糙度。
-option.MOMENT_SPECULAR_RESPONSE_CURVE = 镜面响应粗糙度曲线
-option.MOMENT_SPECULAR_RESPONSE_CURVE.comment = 根据每个探针聚合后的 GGX 粗糙度调节镜面快速响应强度。越锐利的反射对光照变化响应越强。
+option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = 全分辨率镜面空域滤波使用的最小感知粗糙度。时域响应直接比较前后帧的材质粗糙度。

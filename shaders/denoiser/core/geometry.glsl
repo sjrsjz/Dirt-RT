@@ -52,18 +52,16 @@ struct MomentProbeGuide {
 };
 
 uvec4 momentPackProbeGuide(ivec2 p, ivec2 representative, float depth,
-        float coverage, uint axis, float roughness) {
+        float coverage, uint metadata) {
     uvec2 offset = uvec2(representative - 4 * p);
-    uint x = ((offset.x & 1u) << 15u) | ((offset.x & 2u) << 30u);
-    return uvec4(floatBitsToUint(depth), axis, momentPackRoughness(roughness) | x,
-        floatBitsToUint(coverage) | (offset.y << 30u));
+    return uvec4(floatBitsToUint(depth), metadata, offset.x | (offset.y << 2u),
+        floatBitsToUint(coverage));
 }
 
 MomentProbeGuide momentReadProbeGuide(uvec4 words, ivec2 p) {
-    int x = int(((words.z >> 15u) & 1u) | ((words.z >> 30u) & 2u));
-    float coverage = uintBitsToFloat(words.w & 0x3fffffffu);
-    return MomentProbeGuide(4 * p + ivec2(x, int(words.w >> 30u)),
-        uintBitsToFloat(words.x), coverage);
+    ivec2 offset = ivec2(words.z & 3u, words.z >> 2u);
+    return MomentProbeGuide(4 * p + offset, uintBitsToFloat(words.x),
+        uintBitsToFloat(words.w));
 }
 
 #endif

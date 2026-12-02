@@ -1,2 +1,7 @@
 #version 430 core
-#include "/denoiser/passes/reproject_specular.glsl"
+#define MOMENT_SPECULAR 1
+#define MOMENT_PROBE 1
+#define MOMENT_PAIRED_PROBE 1
+#define MOMENT_LEVEL 6
+#define MOMENT_READ_4 1
+#include "/denoiser/passes/spatial_pass.glsl"

@@ -166,6 +166,10 @@ suffix.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = \ px
 # ===========================================================================
 # MaxEnt Specular Temporal
 # ===========================================================================
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = Virtual History Rejection
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = Apply reflection-hit checks and confidence weights to virtual history. Turn off to reuse virtual history with partial coverage for comparison. Surface and motion checks apply in both modes.
+value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.0 = Off
+value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.1 = On
 option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = Disocclusion Threshold
 option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = Relative plane-distance tolerance for reprojected surfaces. Lower values reject more history; higher values can leak history across thin geometry.
 
@@ -277,17 +281,15 @@ value.DEBUG_VIEW.62 = [Motion] Primary-Surface Screen Velocity
 option.MOMENT_HISTORY_CAP = Raw History Neff Limit
 option.MOMENT_HISTORY_CAP.comment = Effective sample limit used while calculating the raw temporal blend weight.
 option.MOMENT_FAST_RESPONSE = Fast Light Response
-option.MOMENT_FAST_RESPONSE.comment = Compare the filtered current 4x4 probe with aggregated reprojected history.
+option.MOMENT_FAST_RESPONSE.comment = Compare lighting in 4x4 probes. The specular detector filters current and reprojected lighting with the same diffuse kernel.
 option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
 option.MOMENT_DIFFUSE_LAMBDA.comment = Sensitivity of the diffuse lighting-change detector relative to estimated noise. Higher values give the current frame more weight when lighting changes. Zero disables the diffuse fast response.
 option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
-option.MOMENT_SPECULAR_LAMBDA.comment = Base sensitivity of the reflection lighting-change detector. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
+option.MOMENT_SPECULAR_LAMBDA.comment = Sensitivity of the reflection lighting-change detector at all roughnesses. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
 option.MOMENT_PROBE_RADIUS = Response Probe Radius
 option.MOMENT_PROBE_RADIUS.comment = Scales the low-resolution sampling radius used to compare current and historical lighting. Higher values gather from a wider area.
 suffix.MOMENT_PROBE_RADIUS = ×
 option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
-option.MOMENT_ROUGHNESS_GATE.comment = Higher values reduce the weight of samples with different roughness during specular history comparison and spatial filtering. Zero removes the roughness penalty.
+option.MOMENT_ROUGHNESS_GATE.comment = Higher values reject neighbors with different roughness in full-resolution specular filtering and reduce history retention when the reprojected material roughness changes.
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = Specular Denoiser Roughness Floor
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = Minimum perceptual roughness for the specular denoiser guide, including probe aggregation and spatial filtering. Temporal reprojection reads the material roughness.
-option.MOMENT_SPECULAR_RESPONSE_CURVE = Specular Response Roughness Curve
-option.MOMENT_SPECULAR_RESPONSE_CURVE.comment = Adjusts the specular fast-response strength using the aggregated GGX roughness of each probe. Sharper reflections respond more strongly to lighting changes.
+option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = Minimum perceptual roughness used by the full-resolution specular spatial filter. The response detector compares material roughness across frames.

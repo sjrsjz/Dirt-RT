@@ -45,9 +45,9 @@ $$
 
 ## 空域门控
 
-每一级使用中心点和四对对称 tap。前三层使用固定坐标，后三层从蓝噪声表取旋转角。全分辨率的第 4、5 级加帧相位。探针使用静态旋转，并按探针半径倍率缩放其旋转偏移。各 tap 的基础质量、亮度和方向系数、相关因子均固定在模型中。[全分辨率漫反射模型](models/spatial_diffuse_model.glsl) · [镜面和探针模型](models/spatial_model.glsl)
+每一级使用中心点和四对对称 tap。前三层使用固定坐标，后三层从蓝噪声表取旋转角。全分辨率的第 4、5 级加帧相位。探针使用静态旋转，并按探针半径倍率缩放其旋转偏移。各 tap 的基础质量、亮度和方向系数、相关因子均固定在模型中。[全分辨率模型](models/spatial_full_model.glsl) · [探针模型](models/spatial_probe_model.glsl)
 
-当前漫反射模型固定采样位置，用 1–64 spp 的漫反射入射矩训练。训练涵盖高低 spp 相邻的区域，优化亮度与方向矩的误差及梯度，并用独立样本估计校准 $q$。更新模型时应成组使用其基础质量、门控系数、因子载荷和方差先验。
+全分辨率的漫反射和镜面共用按中心有效样本数拟合的模型。训练固定采样位置，使用 1–64 spp 漫反射入射矩，覆盖高低 spp 相邻的区域，优化亮度与方向矩的误差及梯度，并用独立样本校准 $q$。基础质量、门控系数、因子载荷和方差先验按模型一并部署。
 
 对中心 $i$ 和邻居 $j$，定义单样本的亮度尺度 $V^Y$ 和方向尺度 $V^M$
 
@@ -56,31 +56,32 @@ P=(1-q^2)\max(B-\mu^2,0)+q^2p^2\mu^2,\qquad
 V^Y=P,\qquad V^M=\max(P+\mu^2-\|\mathbf m\|^2,0).
 $$
 
-$p$ 为拟合的低样本先验。全分辨率漫反射使用 $p=1.370231628$ 和接收像素 $i$ 的样本数定标。镜面和两路探针使用 $p=1.8594836$ 及对称联合方差。对 $k\in\{Y,M\}$，归一化分母为
+$p$ 为低样本先验。全分辨率两路使用 $p=1.397479415$，4×4 探针使用 $p=1.8594836$。各空域滤波器均按接收像素 $i$ 的有效样本数定标。对 $k\in\{Y,M\}$，归一化分母为
 
 $$
 D^k_{i\leftarrow j}=(V_i^k+V_j^k)\,q_i^2
-\quad\text{（全分辨率漫反射）},
-\qquad
-D^k_{ij}=V_i^kq_i^2+V_j^kq_j^2
-\quad\text{（镜面与探针）}.
+=\frac{V_i^k+V_j^k}{N_{\rm eff,i}}.
 $$
 
-中心定标使高 $N_{\rm eff}$ 像素更严格地接收低 $N_{\rm eff}$ 邻居。在零命中的有效像素上，邻居的 $V_j^k$ 仍能给分母提供尺度。两点各自的 $q$ 都参与其单样本方差的估计。
+当邻居置信度更低，即 $q_j>q_i$ 时，对称联合分母会额外增加 $V_j^k(q_j^2-q_i^2)$，从而抬高邻居的接收权重。中心定标让高置信度像素更严格地接收低置信度邻居。在零命中的有效像素上，邻居的 $V_j^k$ 仍能给分母提供尺度。两点各自的 $q$ 都参与各自的单样本方差估计。
 
-光照距离和 tap 权重为
+令 $S$ 为归一化光照残差的平方和。全分辨率的光照权重采用 $e^{-x^2}$，4×4 探针采用 $e^{-x}$，其中 $x=\min(\sqrt S,80)$。
 
 $$
-d_{\rm light}=\sqrt{
-\lambda_Y^2\,\frac{(\mu_i-\mu_j)^2}{D^Y}
-+\lambda_M^2\,\frac{\|\mathbf m_i-\mathbf m_j\|^2}{D^M}},
+S=\lambda_Y^2\,\frac{(\mu_i-\mu_j)^2}{D^Y}
++\lambda_M^2\,\frac{\|\mathbf m_i-\mathbf m_j\|^2}{D^M},
 \qquad
-w_j=b_j\,e^{-(d_{\rm light}+d_{\rm plane}+d_{\rm spec})}.
+w_j=b_j\,e^{-(d_{\rm light}+d_{\rm plane}+d_{\rm spec})},
+\qquad
+d_{\rm light}=\begin{cases}
+\min(S,6400) & \text{全分辨率}, \\
+x & \text{探针}.
+\end{cases}
 $$
 
 分母以 $10^{-20}$ 托底。归一化残差限幅后转为 FP16 计算平方和，光照矩用 FP32 累加。几何距离 $d_{\rm plane}$ 用逆视深度 $z=1/\max(\mathrm{viewZ},10^{-4})$ 拟合中心局部平面。两侧同号斜率取绝对值较小者。邻居的绝对平面残差除以 $\max(0.003|z_i|,10^{-8})$，距离上限为 80。漫反射取不透明命中深度，镜面取主表面深度。[几何权重](core/geometry.glsl)
 
-镜面降噪引导在入口使用 $r=\max(\sqrt{\alpha_{\rm GGX}},r_{\min})$，$r_{\min}$ 默认取 0.075。主方向 $\mathbf R$、探针聚合、快速光响应和空间权重都从这份引导读取粗糙度。时域几何重投影从主表面缓冲读取材质粗糙度。镜面 tap 的角距离为 $\tfrac12\|\mathbf R_i-\mathbf R_j\|^2$，拒绝强度近似 $r_i^{-4}-1$，粗糙度距离使用 $k_r|r_i-r_j|$。下限取零时，完全镜面要求方向相同。[引导入口](passes/prepare.glsl) · [空域实现](core/spatial.glsl)
+镜面降噪引导在入口使用 $r=\max(\sqrt{\alpha_{\rm GGX}},r_{\min})$，$r_{\min}$ 默认取 0.075。全分辨率空域滤波从这份引导读取主方向与粗糙度。时域几何重投影和成对探针的时域粗糙度比较从主表面缓冲读取材质粗糙度。镜面 tap 的角距离为 $\tfrac12\|\mathbf R_i-\mathbf R_j\|^2$，拒绝强度近似 $r_i^{-4}-1$，粗糙度距离使用 $k_r|r_i-r_j|$。下限取零时，完全镜面要求方向相同。[引导入口](passes/prepare.glsl) · [空域实现](core/spatial.glsl)
 
 ## 空域相关性
 
@@ -91,13 +92,13 @@ q_{\rm out}^2
 =\sum_j(1-f_j^2)(b'_j)^2+\left(\sum_j f_j b'_j\right)^2.
 $$
 
-模型等价于相关矩阵 $\operatorname{diag}(1-f^2)+ff^\mathrm T$。它包含所有邻居之间的交叉相关，所有载荷为 1 时退化为 $q_{\rm out}=\sum a_jq_j$。探针坐标舍入后若两个 tap 指向同一 texel，额外补上 $2b'_j b'_k(1-f_jf_k)$，使该对样本完全相关。[因子载荷与别名处理](models/spatial_model.glsl)
+模型等价于相关矩阵 $\operatorname{diag}(1-f^2)+ff^\mathrm T$。它包含所有邻居之间的交叉相关，所有载荷为 1 时退化为 $q_{\rm out}=\sum a_jq_j$。探针坐标舍入后若两个 tap 指向同一 texel，额外补上 $2b'_j b'_k(1-f_jf_k)$，使该对样本完全相关。[探针别名处理](models/spatial_probe_model.glsl)
 
 ## 4×4 快速光响应
 
-每个 4×4 块选取最近块中心的有效像素作代表，在其几何平面内按深度加权聚合当前帧 1 spp 矩，排除天空和无效样本。聚合使用 $q_\mathrm{probe}^2=\sum a_j^2 q_j^2$。经过五级探针滤波后，与同一块内已在全分辨率重投影的上一帧最终空域矩比较。历史聚合另乘几何覆盖率，并按完全相关重建其 $q$。[探针聚合](passes/reduce.glsl) · [历史比较](passes/compare.glsl)
+每个 4×4 块选取最近块中心的有效像素作代表，按深度平面加权并排除天空。漫反射先滤波当前帧聚合矩，再与重投影的上一帧空域矩比较。
 
-镜面聚合把每个主方向当成正入射 GGX 反射波瓣的轴。令 $a=r^4$。该波瓣的一阶矩长度 $\rho$ 满足 $1-\rho=2a(a-1-\log a)/(1-a)^2$，两个端点取连续极限。按几何权重混合向量 $\rho\mathbf R$，归一化得到聚合方向，再用一阶矩长度反查有效粗糙度。实现通过加权中心差形式减少窄波瓣的消减误差。[方向聚合与反查](core/lobe.glsl)
+镜面先在全分辨率重投影上一帧的最终空域矩。每块以深度权重乘历史覆盖率，在同一组像素上同时聚合当前 1 spp 和重投影历史。若归一化聚合权重为 $a_i$，当前的 $q^2=\sum_i a_i^2q_i^2$，历史的 $q=\sum_i a_i q_i$。两路随后走同一套五级漫反射探针，共用深度、采样位置和旋转。光照权重与 $q$ 各自计算。[探针聚合](passes/reduce.glsl) · [成对滤波](passes/spatial_pass.glsl)
 
 设 $D_Y,D_M$ 为当前与历史探针各自估计量方差之和。光响应为
 
@@ -106,7 +107,7 @@ T=0.75\,\frac{(\Delta\mu)^2}{D_Y}+0.25\,\frac{\|\Delta\mathbf m\|^2}{D_M},
 \qquad d=1-e^{-\lambda T}.
 $$
 
-镜面按有效粗糙度标定 $\lambda$。聚合粗糙度变化还会按历史兼容度 $\eta$ 将响应提高到 $1-(1-d)\eta$。最后将响应值按双线性、几何和历史覆盖率上采样到全分辨率，再修正当前帧时域权重。[响应比较](passes/compare.glsl) · [响应上采样](passes/temporal.glsl)
+镜面采用恒定的 $\lambda$。每个有效重投影供体的材质保留率为 $\exp(-k_r|r_\mathrm{now}-r_\mathrm{prev}|)$，两端使用相同精度的材质粗糙度。按历史重投影与块聚合的同一组权重求出平均保留率 $\eta$，再把响应更新为 $1-(1-d)\eta$。最后按双线性、几何和历史覆盖率上采样响应，修正当前帧时域权重。[响应公式](core/probe.glsl) · [响应上采样](passes/temporal.glsl)
 
 ## 派发与资源
 
@@ -115,10 +116,11 @@ $$
 | `composite50.csh` | 准备两路深度及镜面主方向与粗糙度 |
 | `composite51–57.csh` | 漫反射聚合、五级探针滤波、光响应比较 |
 | `composite58–65.csh` | 漫反射原始时域、六级空域、发布 |
-| `composite66–73.csh` | 镜面聚合、五级探针滤波、全分辨率重投影、光响应比较 |
+| `composite66.csh` | 重投影全分辨率镜面原始历史与最终空域历史 |
+| `composite67–72.csh` | 镜面成对聚合与五级漫反射探针滤波，末级输出光响应 |
 | `composite74–81.csh` | 镜面原始时域、六级空域、发布 |
 | `composite81.fsh` | 解码两路光照矩及合成 PSR 折射 |
 
-漫反射 SSBO 用 8 个平面，镜面用 5 个平面。各自的历史读写布局由缓冲接口定义。空域链每个 tap 读取一份光照包和一份几何引导，两个通道串行交替使用 `colortex4/5`。`momentDiffuseDepth` 存 F32 漫反射视深度，`colortex3` 存镜面引导，`colortex6` 暂存镜面当前帧的矩。探针逻辑尺寸为 $\lceil W/4\rceil\times\lceil H/4\rceil$，Iris 使用相对半尺寸图像以容纳余数块。[通道缓冲](buffers/) · [Iris 绑定](../shaders.properties)
+漫反射 SSBO 用 8 个平面，镜面用 5 个平面。各自的历史读写布局由缓冲接口定义。空域链每个 tap 读取一份光照包和一份几何引导，两个通道串行交替使用 `colortex4/5`。`momentDiffuseDepth` 存 F32 漫反射视深度，`colortex3` 存镜面引导，`colortex6` 暂存镜面当前帧的矩。探针逻辑尺寸为 $\lceil W/4\rceil\times\lceil H/4\rceil$，Iris 用相对半尺寸图像存储几何和门控以容纳余数块。镜面成对光照包复用 `colortex4/5` 上的两块区域。全分辨率重投影原始历史暂存镜面 SSBO 的 N0，供时域混合读取。[通道缓冲](buffers/) · [Iris 绑定](../shaders.properties)
 
-`moment_filter_256x281.rgba8ui` 的前 256 行是旋转码，其余 25 行是 GGX 一阶矩逆查表。资源以整型纹理绑定，使用最近邻采样。模型表头记录各自的 SHA-256。[纹理](textures/) · [模型](models/)
+`moment_rotation_256x256.rgba8ui` 存储蓝噪声旋转码，绑定为最近邻采样的整型纹理。模型表头记录各自的 SHA-256。[纹理](textures/) · [模型](models/)

@@ -10,7 +10,8 @@
 // Reflection has no current-frame position plane. Primary position is
 // reconstructed from the compact G-buffer. Before continuation tracing, ray0
 // uses N4 for the surface-reprojected guiding proposal. After tracing,
-// reflection reprojection reuses N4 for coverage, hit distance and lobe compatibility.
+// reflection reprojection reuses N4 for coverage, hit distance and material
+// roughness retention.
 #define SPEC_N_LIGHT     0u
 #define SPEC_N_HISTGEO   1u
 #define SPEC_N_HISTLIGHT 2u
@@ -138,8 +139,9 @@ SpecularMaxEnt unpackSpecularMaxEnt(uvec3 p) {
 }
 
 // N=0 stores MaxEnt Y and CoCg. The raw metadata packs ray hit distance and
-// the virtual plane normal. Publication replaces it with virtual distance
-// and display validity. Diagnostics use the separate DebugBuffer.
+// the virtual plane normal. Reprojection replaces N=0 with the previous raw
+// temporal moments in current pixel coordinates. Publication writes final
+// light, virtual distance and display validity.
 void writeReflMaxEnt(uvec2 xy, SpecularMaxEnt signal,
         float hitDistance, float debugWeight) {
     uvec3 p = packSpecularMaxEnt(signal);

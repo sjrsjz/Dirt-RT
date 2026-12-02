@@ -3,11 +3,13 @@
 #include "/denoiser/core/geometry.glsl"
 #include "/lib/pbr/ggx.glsl"
 #ifdef MOMENT_FAST_RESPONSE
-#include "/denoiser/history/lobe_history.glsl"
+#include "/denoiser/core/probe.glsl"
 #endif
 
 layout(local_size_x = 16, local_size_y = 16) in;
-layout(rgba32ui) uniform writeonly uimage2D colorimg4;
+#ifdef MOMENT_FAST_RESPONSE
+layout(rgba32ui) uniform writeonly uimage2D colorimg5;
+#endif
 layout(rgba32ui) uniform writeonly uimage2D colorimg6;
 
 struct MomentReflectionHistory {
@@ -41,11 +43,12 @@ bool momentDeltaReflection(float roughness) {
 
 MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         MaxEntGeometry center, vec3 cameraDelta, float hit, bool virtualMotion,
-        float effectiveRoughness, vec3 previousVirtualPoint, vec3 virtualNormal) {
+        float materialRoughness, vec3 previousVirtualPoint, vec3 virtualNormal) {
     if (!all(greaterThanEqual(uv, vec2(0.0))) || !all(lessThanEqual(uv, vec2(1.0))))
         return momentEmptyReflectionHistory();
-    if (virtualMotion && hit <= 0.0) return momentEmptyReflectionHistory();
-    bool mirror = virtualMotion && momentDeltaReflection(center.roughness);
+    bool checkVirtual = virtualMotion && MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION != 0;
+    if (checkVirtual && hit <= 0.0) return momentEmptyReflectionHistory();
+    bool mirror = checkVirtual && momentDeltaReflection(center.roughness);
     bool environment = momentEnvironmentHit(hit);
     float targetVirtualDepth = dot(previousVirtualPoint, virtualNormal);
 
@@ -85,7 +88,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
 
         vec2 tracking = unpackHalf2x16(geometry.w);
         if (any(isnan(tracking)) || any(isinf(tracking))) continue;
-        if (virtualMotion && (tracking.x <= 0.0
+        if (checkVirtual && (tracking.x <= 0.0
                 || momentEnvironmentHit(tracking.x) != environment)) continue;
         if (mirror) {
             if (!momentDeltaReflection(tracking.y)) continue;
@@ -108,11 +111,8 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         if (!momentValid(r) || !momentValid(s)) continue;
         float compatibility = 1.0;
 #ifdef MOMENT_FAST_RESPONSE
-        if (effectiveRoughness >= 0.0 && MOMENT_ROUGHNESS_GATE > 0.0) {
-            float previousRoughness = momentReadLobeHistory(t / 4, frame_id - 1);
-            if (previousRoughness >= 0.0)
-                compatibility = exp(-MOMENT_ROUGHNESS_GATE * abs(effectiveRoughness - previousRoughness));
-        }
+        if (MOMENT_ROUGHNESS_GATE > 0.0)
+            compatibility = exp(-MOMENT_ROUGHNESS_GATE * abs(materialRoughness - tracking.y));
 #endif
         momentAdd(raw, r, w);
         momentAdd(filtered, s, w);
@@ -121,7 +121,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         compatibilityMass += w * compatibility;
     }
 
-    if (raw.mass <= 1e-6 || (virtualMotion && !mirror && raw.mass < 0.999))
+    if (raw.mass <= 1e-6 || (checkVirtual && !mirror && raw.mass < 0.999))
         return momentEmptyReflectionHistory();
     float inverse = 1.0 / raw.mass;
     return MomentReflectionHistory(momentAverage(raw), momentAverage(filtered),
@@ -138,6 +138,8 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
 
     vec3 cameraDelta = camPos - prevRaytracingCamPos - motion;
     vec3 ray = maxentSafeNormalize(center.position, vec3(0.0, 0.0, -1.0));
+    // Match the FP16 perceptual roughness in each donor's tracking packet.
+    float materialRoughness = unpackHalf2x16(pack2HalfClampedU(0.0, center.roughness)).y;
     if (momentDeltaReflection(center.roughness)) {
         bool environment = momentEnvironmentHit(hit);
         vec3 virtualPoint = ray * (center.distance + hit) + cameraDelta;
@@ -145,25 +147,22 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
         vec3 virtualNormal = packedVirtualNormal != 0u ? unpackSpecularVirtualNormal(packedVirtualNormal)
             : maxentSafeNormalize(virtualPoint, ray);
         return momentGatherReflection(maxentProjectPrevious(previousTarget), pixel,
-            center, cameraDelta, hit, true, -1.0, virtualPoint, virtualNormal);
+            center, cameraDelta, hit, true, materialRoughness, virtualPoint, virtualNormal);
     }
 
     float noV = clamp(abs(dot(center.normal, ray)), 0.0, 1.0);
     float scale = momentDominantFactor(noV, center.roughness);
-    float effectiveRoughness = -1.0;
-#ifdef MOMENT_FAST_RESPONSE
-    effectiveRoughness = momentReadLobeHistory(ivec2(pixel / 4u), frame_id);
-#endif
-
     vec2 surfaceUv = maxentProjectPrevious(center.position, cameraDelta);
     MomentReflectionHistory surface = momentGatherReflection(surfaceUv, pixel,
-        center, cameraDelta, hit, false, effectiveRoughness, vec3(0.0), vec3(0.0));
+        center, cameraDelta, hit, false, materialRoughness, vec3(0.0), vec3(0.0));
     vec2 virtualUv = maxentProjectPrevious(ray * (center.distance + hit * scale), cameraDelta);
     MomentReflectionHistory virt = momentGatherReflection(virtualUv, pixel,
-        center, cameraDelta, hit, true, effectiveRoughness, vec3(0.0), vec3(0.0));
+        center, cameraDelta, hit, true, materialRoughness, vec3(0.0), vec3(0.0));
 
     // Use Dirt RT's surface and reflected virtual footprints. Camera motion
     // and hit-distance agreement act on history coverage, not on stored q.
+    float virtualConfidence = 1.0;
+#if MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION
     float gloss = exp2(-200.0 * center.roughness * center.roughness);
     float targetHit = surface.coverage > 0.0 ? mix(surface.hit, hit, gloss) : hit;
     float hitError = abs(virt.hit - targetHit)
@@ -178,13 +177,15 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
             * float(resolution_global.y) / max(center.distance, 1e-4);
         hitConfidence *= 1.0 - smoothstep(0.0, radius + 0.25, uvError);
     }
+    virtualConfidence = (0.1 + 0.9 * exp(-8.0 * abs(virt.roughness - center.roughness)))
+        * hitConfidence;
+#endif
     vec3 previousRay = maxentSafeNormalize(center.position + cameraDelta, ray);
     float halfAngle = max(atan(maxentSpecLobeTanHalfAngle(center.roughness,
         MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION)), 1.5 / 255.0);
-    float angularChange = acos(clamp(dot(ray, previousRay), -1.0, 1.0));
+    // Chord length gives zero for identical rays even when their dot product rounds below one.
+    float angularChange = 2.0 * asin(min(0.5 * length(ray - previousRay), 1.0));
     float surfaceConfidence = 1.0 - smoothstep(0.0, halfAngle * max(noV, 0.01), angularChange);
-    float virtualConfidence = (0.1 + 0.9 * exp(-8.0 * abs(virt.roughness - center.roughness)))
-        * hitConfidence;
     float virtualAmount = virt.coverage > 0.0 ? scale * virt.coverage
         * min(virtualConfidence / max(surfaceConfidence, 1e-6), 1.0) : 0.0;
     float ws = surface.coverage > 0.0 ? 1.0 - virtualAmount : 0.0;
@@ -214,8 +215,11 @@ void main() {
         ? momentReprojectReflection(p, geometry, hitDistance, virtualNormal) : momentEmptyReflectionHistory();
 
     imageStore(colorimg6, ivec2(p), momentPack(raw));
-    imageStore(colorimg4, ivec2(p), momentPack(history.raw));
-    reflectBuffer.data[addr(SPEC_N_LIGHT, p)] = momentPack(history.filtered);
+    reflectBuffer.data[addr(SPEC_N_LIGHT, p)] = momentPack(history.raw);
+#ifdef MOMENT_FAST_RESPONSE
+    if (momentMatchedProbeEnabled())
+        imageStore(colorimg5, ivec2(p), momentPack(history.filtered));
+#endif
     reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)] =
         floatBitsToUint(vec4(history.coverage, hitDistance, history.compatibility, 0.0));
 }
