@@ -88,7 +88,10 @@ void main() {
         }
     }
     MomentState current = momentAverage(sum);
-    current.q = sqrt(independentQ2) / max(sum.mass, 1e-20);
+    // Current taps are distinct RawRT samples. Normalize over valid weight only.
+    // A tile with negligible support stays empty, including its q.
+    if (sum.mass > 1e-20)
+        current.q = min(sqrt(independentQ2) / sum.mass, 1.0);
     uint metadata = 0u;
 #if MOMENT_SPECULAR
     if (history.mass > 1e-8) {

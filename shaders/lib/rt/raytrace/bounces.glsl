@@ -97,14 +97,11 @@ void handleFirstBounce_Diffuse(
 
 void handleSecondaryBounce(
     vec3 rd_i, vec3 ro_o, vec3 macroNormal, vec3 geometryNormal,
-    material surf, LobeProbs lobes,
-    out vec3 bsdf_weight, out vec3 next_rd, out int lobeType,
-    out bool sampledSpecularLobe, out float sampledStrategyPdf,
+    material surf, LobeProbs lobes, int lobeType,
+    out vec3 bsdf_weight, out vec3 next_rd, out float sampledStrategyPdf,
     out bool sampledDeltaLobe, out bool neeCompatible,
     inout bool inside_state
 ) {
-    float rnd_lobe = getRandom();
-    sampledSpecularLobe = false;
     sampledStrategyPdf = 0.0;
     sampledDeltaLobe = false;
     neeCompatible = false;
@@ -113,16 +110,13 @@ void handleSecondaryBounce(
     float n_o = inside_state ? 1.0 : surfaceIor;
     float rs = n_i / n_o;
 
-    // Lobe choice does not depend on H. Diffuse paths need no GGX sample.
+    // Diffuse paths need no GGX sample.
     vec3 microNormal = macroNormal;
-    if (rnd_lobe < lobes.P_spec + lobes.P_refr
-            && !isDeltaSpecular(surf.R.x))
+    if (lobeType != DIFFUSION && !isDeltaSpecular(surf.R.x))
         microNormal = GGXVNDFNormal(macroNormal, -rd_i, surf.R.x, ro_o);
 
-    if (rnd_lobe < lobes.P_spec) {
+    if (lobeType == REFLECTION) {
         // Reflection
-        sampledSpecularLobe = true;
-        lobeType = REFLECTION;
         sampledDeltaLobe = isDeltaSpecular(surf.R.x);
         neeCompatible = true;
         next_rd = reflect(rd_i,
@@ -157,9 +151,8 @@ void handleSecondaryBounce(
         } else {
             bsdf_weight = vec3(0.0);
         }
-    } else if (rnd_lobe < lobes.P_spec + lobes.P_refr) {
+    } else if (lobeType == REFRACTION) {
         // Refraction
-        lobeType = REFRACTION;
         vec3 refract_dir = refract(rd_i, microNormal, rs);
         // A shading-normal transmission must cross the geometric interface.
         // Reject invalid draws without changing the selected lobe: relabeling
@@ -194,7 +187,6 @@ void handleSecondaryBounce(
         }
     } else {
         // Diffuse
-        lobeType = DIFFUSION;
         neeCompatible = true;
         vec3 fDiffuseTimesNoL;
         float pdfDiffuse;

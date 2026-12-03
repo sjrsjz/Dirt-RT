@@ -32,10 +32,10 @@
 
 // -- Material --
 #define EON_ENABLED 1 // Enable energy-preserving Oren--Nayar rough diffuse. 0 keeps the legacy Disney/Lambert reconstruction. [0 1]
-#define DIFFUSE_CLOSURE 1 // Directional-moment decoder: sphere or geometric hemisphere. [0 1]
+#define DIFFUSE_CLOSURE 0 // Directional-moment decoder: sphere or geometric hemisphere. [0 1]
 #define DIFFUSE_CLOSURE_COMPARE 0 // Compare sphere on the left and hemisphere on the right, using identical moments. [0 1]
 #define DIFFUSE_CLOSURE_COMPARE_SPLIT 0.5 // Horizontal location of the comparison boundary. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0]
-#define EMISSION_INTENSITY 1 // Multiplier for LabPBR emissive-material brightness. [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
+#define EMISSION_INTENSITY 5 // Multiplier for LabPBR emissive-material brightness. [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15]
 #define REFRACTIVE_INDEX 1.331 // Water Index of Refraction (IOR). Affects caustics, underwater distortion and specular. [1.30 1.31 1.32 1.33 1.34 1.35 1.36 1.37 1.38 1.39 1.40 1.41 1.42 1.43 1.44 1.45 1.46 1.47 1.48 1.49 1.50]
 #define GLASS_REFRACTIVE_INDEX 1.52 // Glass Index of Refraction (IOR). Kept separate from water throughout reflection, BTDF and PSR. [1.40 1.42 1.45 1.47 1.50 1.52 1.55 1.60 1.65 1.70]
 #define MAX_WETNESS 0.4 // Maximum surface wetness from rain or water. Controls porous darkening and roughness without altering substrate F0. [0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0]
@@ -47,12 +47,12 @@
 #define BINARY_SEARCH_STEPS 6 // POM binary refinement iterations after linear search. Higher = more precise surface intersection. [0 2 4 6 8 12]
 
 // -- Sparse Radiance Cache --
-#define RADIANCE_CACHE_SCREEN_L1 1 // Reuse previous diffuse surface moments at the first opaque hit of a reflection ray. [0 1]
+#define RADIANCE_CACHE_SCREEN_L1 1 // Reuse previous diffuse surface moments at the first secondary hit of diffuse and reflection paths in EON mode. [0 1]
 #define RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME 128 // Maximum new physical bricks admitted per frame. Lower values reduce allocation spikes but fill the cache more slowly. [32 64 128 256 512]
 #define RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS 2 // Distance-bucket advantage for resident bricks. Higher values reduce camera-motion churn but retain old bricks longer. [0 1 2 3 4 6 8]
 #define RADIANCE_CACHE_MARK_TILE_SIZE 8 // One screen sample per NxN tile submits geometry requests. Lower values improve coverage but increase request atomics. [4 8 16]
 #define RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD 0.35 // PSR-style cascaded roughness required before a secondary specular lobe may terminate into the cache. Lower values are faster; higher values preserve sharper reflections. [0.15 0.2 0.25 0.3 0.35 0.4 0.5 0.6 0.8]
-#define RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE 3 // First path bounce at which a diffuse surface may terminate into the cache. Higher values reduce cache artifacts but trace more rays. [2 3 4 5 6]
+#define RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE 3 // First path bounce at which a diffuse lobe may terminate into the world-space L2 cache. Higher values reduce voxel artifacts but trace more rays. [2 3 4 5 6]
 #define VOXEL_SIZE 1.0 // Radiance-cache voxel size in world units. Lower values increase spatial precision at the cost of memory and fill rate. [0.5 0.75 1.0 1.5 2.0]
 #define RADIANCE_CACHE_MAX_HIST 32.0 // Maximum effective sample count M retained by each cache voxel's temporal RIS reservoir. Higher values reuse bright samples longer; lower values respond faster to lighting changes. [4.0 8.0 16.0 24.0 32.0 48.0 64.0 96.0 128.0]
 #define RADIANCE_CACHE_FILTER_MAX_HIST 16.0 // Temporal sample count used to accumulate the cache's directional MaxEnt moments. Higher values reduce variance; lower values react faster and ghost less. [1.0 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]

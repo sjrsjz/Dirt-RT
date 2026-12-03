@@ -8,6 +8,7 @@ const vec2 workGroupsRender = vec2(0.5, 0.5);
 #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
 #include "/lib/buffers/gbuffer.glsl"
 #include "/lib/volume_fog/integrate.glsl"
+#include "/lib/common/blue_noise.glsl"
 
 layout(rgba16f) uniform writeonly image2D solarFogHalf;
 uniform vec2 resolution;
@@ -26,7 +27,7 @@ void main() {
     uvec2 pixel = min(uvec2(halfPixel) * 2u + 1u, resolution_global - 1u);
     float distance = fogViewLength(readPrimaryDistance(pixel));
     vec3 direction = reconstructPrimaryRay(pixel);
-    vec3 incident = integrateFogSun(direction, distance, FOG_VIEW_STEPS,
+    vec3 incident = integrateFogSun(direction, distance,
         screenBlueNoise(uvec2(halfPixel), 0u).r);
     imageStore(solarFogHalf, halfPixel, vec4(incident, distance));
 #endif

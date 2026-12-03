@@ -4,6 +4,7 @@
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/atmosphere/integrate.glsl"
 #include "/lib/volume_fog/integrate.glsl"
+#include "/lib/common/blue_noise.glsl"
 
 uniform sampler2D solarFogHalfSampler;
 
@@ -38,7 +39,7 @@ vec3 sampleFogSun(uvec2 pixel, vec3 direction, float distance) {
     if (total > 1e-4) return (a.rgb * weights.x + b.rgb * weights.y
         + c.rgb * weights.z + d.rgb * weights.w) / total;
 
-    return integrateFogSun(direction, distance, FOG_EDGE_STEPS, screenBlueNoise(pixel, 1u).r);
+    return integrateFogSunEdge(direction, distance, screenBlueNoise(pixel, 1u).r);
 }
 
 vec3 applySolarFog(vec3 clearRadiance, AtmosphereAerial nearAir,

@@ -4,6 +4,12 @@
 #include "/lib/buffers/frame_data.glsl"
 
 const int FOG_SHADOW_WIDTH = 512;
+const int FOG_SHADOW_FINE_CELL = 4;
+const int FOG_SHADOW_COARSE_CELL = 16;
+const int FOG_SHADOW_FINE_WIDTH = FOG_SHADOW_WIDTH / FOG_SHADOW_FINE_CELL;
+const int FOG_SHADOW_COARSE_WIDTH = FOG_SHADOW_WIDTH / FOG_SHADOW_COARSE_CELL;
+const ivec2 FOG_SHADOW_BOUNDS_SIZE = ivec2(FOG_SHADOW_FINE_WIDTH,
+    FOG_SHADOW_FINE_WIDTH + FOG_SHADOW_COARSE_WIDTH);
 const float FOG_SHADOW_DIAMETER = VOLUMETRIC_FOG_DISTANCE * 2.0625;
 const float FOG_SHADOW_TEXEL = FOG_SHADOW_DIAMETER / float(FOG_SHADOW_WIDTH);
 const float FOG_SHADOW_NEAR = 384.0;
@@ -27,10 +33,14 @@ int fogShadowIndex(ivec2 pixel) {
     return pixel.y * FOG_SHADOW_WIDTH + pixel.x;
 }
 
+ivec2 fogShadowBoundsTexel(ivec2 cell, int cellSize) {
+    return cell + ivec2(0, cellSize == FOG_SHADOW_COARSE_CELL ? FOG_SHADOW_FINE_WIDTH : 0);
+}
+
 // Test whether the orthographic light column crosses the camera's local
-// fog domain. Expand it by the footprint of the solar-disc filter.
+// fog domain. Expand it to cover the entire point-sampled texel.
 bool fogShadowColumnInView(vec3 relativeOrigin, vec3 sun) {
-    float margin = 6.0 * FOG_SHADOW_TEXEL;
+    float margin = FOG_SHADOW_TEXEL;
     float radius = VOLUMETRIC_FOG_DISTANCE + margin;
     float axialRangeSquared = radius * radius - dot(relativeOrigin, relativeOrigin);
     if (axialRangeSquared <= 0.0) return false;

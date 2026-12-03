@@ -28,9 +28,13 @@ void main() {
     vec3 normal = vec3(0, 0, 1);
     float r = mirrorImpulse != 0 ? 0.0 : (frame_id == 12 ? 0.5 : 0.25);
     bool sky = all(lessThan(p, uvec2(4))) || all(equal(p, uvec2(5, 4)));
-    bool diffuseSky = sky || all(equal(p, uvec2(4)));
+    bool singleDonorBlock = frame_id == 1 && p.x >= 20u && p.x < 24u && p.y < 4u;
+    bool diffuseSky = sky || all(equal(p, uvec2(4)))
+        || (singleDonorBlock && any(notEqual(p, uvec2(21, 1))));
     float specularDistance = 2.0 / -ray.z;
-    float diffuseDistance = 3.0 / -ray.z;
+    bool halfWeightTap = frame_id == 1 && p.x == 12u && p.y < 4u;
+    float diffuseZ = halfWeightTap ? 3.0 / (1.0 - 0.003 * log(2.0)) : 3.0;
+    float diffuseDistance = diffuseZ / -ray.z;
     writePrimaryGeometry(p, normal, r * r, 0, normal, sky ? -1.0 : specularDistance);
     writeSurfaceMotion(p, vec3(0.0), surfaceMotionValid);
     if (diffuseSky) {
@@ -40,8 +44,9 @@ void main() {
     } else {
         writeDiffuseSurface(p, normal, normal, diffuseDistance, vec3(1.0), r,
             vec3(0.0), surfaceMotionValid);
-        writeDiffuseLightRT(p, MaxEntEncoding(vec4(0, 0, 0.5, 1) * energy,
-            vec2(0.125, -0.0625) * energy), energy);
+        float diffuseEnergy = halfWeightTap ? 2.0 * energy : energy;
+        writeDiffuseLightRT(p, MaxEntEncoding(vec4(0, 0, 0.5, 1) * diffuseEnergy,
+            vec2(0.125, -0.0625) * diffuseEnergy), diffuseEnergy);
         mat3 currentRays = mat3(rtInverseViewProjection[0].xyz,
             rtInverseViewProjection[1].xyz, rtInverseViewProjection[3].xyz);
         prepareDiffuseDenoisedSurfaceReprojection(p, ray * diffuseDistance,
@@ -142,7 +147,7 @@ def moment_lanes(words):
     return np.ascontiguousarray(words).view('<f2').astype('f4')
 
 
-def probe_response(current, history, matching):
+def probe_response(current, history, matching, strength):
     def variance(state):
         q2 = state[..., 7] ** 2
         y2 = state[..., 3] ** 2
@@ -155,11 +160,15 @@ def probe_response(current, history, matching):
     delta2 = np.stack((difference[..., 3] ** 2, np.sum(difference[..., :3] ** 2, axis=-1)), axis=-1)
     statistic = np.divide(delta2, variance_sum,
         out=np.where(delta2 > 0.0, np.inf, 0.0), where=variance_sum > 0.0)
-    lighting = -np.expm1(-0.00025 * (statistic @ [0.75, 0.25]))
+    lighting = -np.expm1(-strength * (statistic @ [0.75, 0.25]))
     return np.where(matching[..., 0] > 0.0, lighting + (1.0-lighting)*(1.0-matching[..., 1]), 0.0)
 
 
 def run_variant(ctx, fixture, fast):
+    settings = (ROOT / "shaders/denoiser/settings.glsl").read_text(encoding="utf-8")
+    defaults = dict(re.findall(r"^#define (MOMENT_\w+)[ \t]+([0-9.]+) ", settings, re.M))
+    specular_strength = float(defaults["MOMENT_SPECULAR_LAMBDA"])
+    roughness_rejection = float(defaults["MOMENT_ROUGHNESS_GATE"])
     # Both non-tile-aligned and non-4-aligned. Test the real Iris image sizes.
     width, height = 67, 23
     size = width, height
@@ -291,6 +300,10 @@ def run_variant(ctx, fixture, fast):
                 assert not np.any(cells[0, 0])
                 np.testing.assert_allclose(cells[0, 1, 7], 0.25, atol=0.001)
                 np.testing.assert_allclose(cells[5, 16, 7], 1/np.sqrt(9), atol=0.001)
+                # Twelve taps of weight 1 and four of weight 0.5.
+                np.testing.assert_allclose(cells[0, 3, [3, 6, 7]],
+                    [32/14, np.sqrt(80/14), np.sqrt(13)/14], atol=0.002)
+                np.testing.assert_allclose(cells[0, 5, [3, 6, 7]], [2, 2, 1], atol=0.001)
             if n == 67:
                 seed_packets = read_image(atlas, size, 4)[probe_rows, :2*probe_width]
                 matching = moment_lanes(read_image('momentProbeGuide', small, 4)
@@ -316,7 +329,8 @@ def run_variant(ctx, fixture, fast):
                 if f in (1, 6, 7, 9, 11):
                     assert not np.any(response)
                 if f in (5, 10):
-                    expected_response = probe_response(reference_current, reference_history, matching)
+                    expected_response = probe_response(
+                        reference_current, reference_history, matching, specular_strength)
                     np.testing.assert_allclose(response[..., 0], expected_response, rtol=0.003, atol=1e-6)
                     if f == 10:
                         assert np.any((response[..., 0] > 0.001) & (response[..., 0] < 0.99))
@@ -325,7 +339,9 @@ def run_variant(ctx, fixture, fast):
                 if f == 12:
                     usable = response[..., 1] > 0.0
                     assert np.any(usable)
-                    np.testing.assert_allclose(response[..., 0][usable], 1.0-np.exp(-8.0*0.25), atol=0.0006)
+                    expected_roughness_response = -np.expm1(-roughness_rejection * 0.25)
+                    np.testing.assert_allclose(
+                        response[..., 0][usable], expected_roughness_response, atol=0.0006)
                     paired_checks['roughness_only_response'] = float(response[..., 0][usable][0])
 
         diffuse = np.frombuffer(buffers[2].read(), dtype='u4')

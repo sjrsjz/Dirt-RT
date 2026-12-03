@@ -1,7 +1,7 @@
 # 半球漫反射解码
 
-材质设置 → 漫反射方向响应中，`DIFFUSE_CLOSURE=1` 默认选择半球
-`g^-3`；`0` 保留球面解码。开启 `DIFFUSE_CLOSURE_COMPARE` 后，左侧
+材质设置 → 漫反射方向响应默认使用球面 `g^-3`（`DIFFUSE_CLOSURE=0`）。
+设为 `1` 可使用半球解码。开启 `DIFFUSE_CLOSURE_COMPARE` 后，左侧
 球面、右侧半球，分界位置由 `DIFFUSE_CLOSURE_COMPARE_SPLIT` 控制。
 两侧读取同一组方向矩，使用相同的 BRDF 和材质；切换不修改矩的布局或滤波。
 

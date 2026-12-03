@@ -112,7 +112,7 @@ option.BINARY_SEARCH_STEPS.comment = Binary search refinement iterations after t
 # Sparse Radiance Cache
 # ===========================================================================
 option.RADIANCE_CACHE_SCREEN_L1 = Screen-space L1
-option.RADIANCE_CACHE_SCREEN_L1.comment = In EON mode, reuse validated diffuse lighting from the previous frame at opaque surfaces seen through reflection. Cache misses use the normal trace and voxel-cache route.
+option.RADIANCE_CACHE_SCREEN_L1.comment = In EON mode, reuse validated diffuse lighting from the previous frame at the first secondary hit of a diffuse or reflection path if the surface is opaque. Cache misses resume normal tracing. Some diffuse paths trace without either cache to refresh history.
 value.RADIANCE_CACHE_SCREEN_L1.0 = Off
 value.RADIANCE_CACHE_SCREEN_L1.1 = On
 
@@ -131,8 +131,8 @@ value.RADIANCE_CACHE_MARK_TILE_SIZE.16 = 16x16 Fast
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = Rough Specular Threshold
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = Minimum PSR-style cascaded roughness for terminating a secondary specular path into the radiance cache. Lower values are faster; higher values retain sharper reflections.
 
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = Diffuse Cache Start Bounce
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = First path bounce allowed to terminate a diffuse path into the radiance cache. Bounce 1 is the camera-visible surface. Higher values reduce cache artifacts but trace more rays.
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = L2 Diffuse Start Bounce
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = First bounce at which the world-space L2 cache can replace diffuse continuation. Bounce 1 is the camera-visible surface. Higher values reduce voxel artifacts but trace more rays.
 
 option.VOXEL_SIZE = Cache Voxel Size
 option.VOXEL_SIZE.comment = Edge length of a single radiance-cache voxel in world units. Smaller voxels increase spatial precision and capture finer lighting detail, but require more bricks and memory to cover the same volume.
@@ -286,9 +286,6 @@ option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
 option.MOMENT_DIFFUSE_LAMBDA.comment = Sensitivity of the diffuse lighting-change detector relative to estimated noise. Higher values give the current frame more weight when lighting changes. Zero disables the diffuse fast response.
 option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
 option.MOMENT_SPECULAR_LAMBDA.comment = Sensitivity of the reflection lighting-change detector at all roughnesses. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
-option.MOMENT_PROBE_RADIUS = Response Probe Radius
-option.MOMENT_PROBE_RADIUS.comment = Scales the low-resolution sampling radius used to compare current and historical lighting. Higher values gather from a wider area.
-suffix.MOMENT_PROBE_RADIUS = ×
 option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
 option.MOMENT_ROUGHNESS_GATE.comment = Higher values reject neighbors with different roughness in full-resolution specular filtering and reduce history retention when the reprojected material roughness changes.
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = Specular Denoiser Roughness Floor

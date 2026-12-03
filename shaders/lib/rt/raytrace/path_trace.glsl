@@ -1,7 +1,7 @@
 #ifndef DIRT_RT_RAYTRACE_PATH_TRACE_GLSL
 #define DIRT_RT_RAYTRACE_PATH_TRACE_GLSL
 
-#if defined(FIRST_LOBE_REFLECTION) && RADIANCE_CACHE_SCREEN_L1 && EON_ENABLED
+#if RADIANCE_CACHE_SCREEN_L1 && EON_ENABLED
 #define DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
 #include "/denoiser/history/screen_diffuse_cache.glsl"
 #include "/lib/lighting/diffuse_maxent.glsl"
@@ -213,6 +213,18 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     // ===== SECONDARY LOOP =====
     if (max(throughput.r, max(throughput.g, throughput.b)) > 0.0
             && !any(isnan(throughput)) && !any(isinf(throughput))) {
+        #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
+        bool useScreenDiffuseCache = isEyeInWater <= 1u && isEyeInWater == eye_medium_global
+                && cam.world_type == uint(world_type_global);
+        #endif
+        #if defined(FIRST_LOBE_DIFFUSE) && defined(DIRT_RT_USE_SCREEN_DIFFUSE_CACHE)
+        useScreenDiffuseCache = useScreenDiffuseCache && MaxRay > 2;
+        // Refresh the history with fully traced samples so L2 artifacts can decay.
+        bool refreshDiffuseHistory = useScreenDiffuseCache && randcore4() < (1.0 / 16.0);
+        #else
+        const bool refreshDiffuseHistory = false;
+        #endif
+
         // Track whether we arrived via specular (not just current lobe).
         // Primary specular → secondary surface should be cache-eligible at bounce 2.
         bool arrivedViaSpecular = false;
@@ -313,8 +325,8 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
 
             bool cachedDiffuse = false;
             #ifdef DIRT_RT_USE_SCREEN_DIFFUSE_CACHE
-            if (depth == 1 && surf.S.y <= 1e-4
-                    && lobes.P_diff > 1e-8 && cam.world_type == uint(world_type_global)) {
+            if (depth == 1 && useScreenDiffuseCache && !refreshDiffuseHistory
+                    && surf.S.y <= 1e-4 && lobes.P_diff > 1e-8) {
                 vec4 surfaceMotion = getPrimarySurfaceMotion(hit);
                 if (surfaceMotion.w >= 0.5) {
                     vec3 previousPosition = ro_o - prevRaytracingCamPos - surfaceMotion.xyz;
@@ -343,7 +355,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             // Finish NEE before generating the next BSDF ray and its throughput.
             // Lobe selection is solely a continuation strategy and must not
             // decide whether direct lighting exists at this vertex.
-            // The cached diffuse term already includes the incident solar disc.
+            // L1 already includes the diffuse response to direct light.
             bool hasDiffuseSunNee = lobes.P_diff > 1e-8 && !cachedDiffuse;
             bool hasSpecularSunNee = lobes.P_spec > 1e-8
                     && !isDeltaSpecular(surf.R.x);
@@ -403,17 +415,22 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             #endif
 
             // --- Secondary bounce: stochastic mixture ---
+            float lobeSample = getRandom();
+            int current_type = DIFFUSION;
+            if (lobeSample < lobes.P_spec) current_type = REFLECTION;
+            else if (lobeSample < lobes.P_spec + lobes.P_refr) current_type = REFRACTION;
+            bool sampledDiffuseLobe = current_type == DIFFUSION;
+            // The integrated L1 contribution was already added once at this vertex.
+            if (cachedDiffuse && sampledDiffuseLobe) break;
+
             vec3 bsdf_weight;
             vec3 next_rd;
-            int current_type;
-            bool sampledSpecularLobe;
             float sampledStrategyPdf;
             bool sampledDeltaLobe;
             bool neeCompatible;
             handleSecondaryBounce(rd_i, ro_o, macroNormal, geometryNormal,
-                surf, lobes, bsdf_weight, next_rd,
-                current_type, sampledSpecularLobe, sampledStrategyPdf,
-                sampledDeltaLobe, neeCompatible, inside);
+                surf, lobes, current_type, bsdf_weight, next_rd,
+                sampledStrategyPdf, sampledDeltaLobe, neeCompatible, inside);
             if (current_type == REFRACTION && inside != surfaceInside) {
                 updatePathMedium(surf, inside, activeMediumBlockID,
                     activeMediumTint, activeMediumExtinctionWeight);
@@ -422,7 +439,6 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             float nextCascadedRoughness2 = current_type == DIFFUSION
                 ? 1.0 : cascadedRoughness2 + surf.R.x * surf.R.x;
 
-            bool sampledDiffuseLobe = current_type == DIFFUSION;
             #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
             if (sampleTerrain && sampledDiffuseLobe && depth + 1 < MaxRay) {
                 lastTerrainNee = true;
@@ -430,9 +446,6 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                 terrainSamplingNormal = macroNormal;
             }
             #endif
-
-            // The diffuse integral was added once above, independent of lobe selection.
-            if (cachedDiffuse && sampledDiffuseLobe) break;
 
             // --- Radiance-cache path termination ---
             // Query only after NEE so direct sunlight is never replaced.
@@ -446,11 +459,11 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             //   Arrived via specular — secondary surface after mirror reflection.
             bool diffuseEligible = sampledDiffuseLobe
                     && bounceNumber >= RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE;
-            bool specularLobeEligible = sampledSpecularLobe
+            bool specularLobeEligible = current_type == REFLECTION
                     && (nextCascadedRoughness2 >= roughThreshold2 || bounceNumber >= 2);
             bool viaSpecularEligible = arrivedViaSpecular
                     && current_type != REFRACTION && bounceNumber >= 2;
-            bool cacheEligible = !inside
+            bool cacheEligible = !refreshDiffuseHistory && !inside
                     && (diffuseEligible || specularLobeEligible || viaSpecularEligible);
             if (cacheEligible) {
                 RadianceCache cache;

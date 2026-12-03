@@ -112,7 +112,7 @@ option.BINARY_SEARCH_STEPS.comment = 线性步进后的二分搜索细化迭代�
 # 稀疏辐射率缓存
 # ===========================================================================
 option.RADIANCE_CACHE_SCREEN_L1 = 屏幕空间 L1
-option.RADIANCE_CACHE_SCREEN_L1.comment = 在 EON 模式下，对反射射线击中的不透明表面复用通过校验的上一帧漫反射光照。未命中时走常规追踪与体素缓存路径。
+option.RADIANCE_CACHE_SCREEN_L1.comment = 在 EON 模式下，漫反射或镜面反射路径首次续追命中不透明表面时，可复用通过校验的上一帧漫反射光照。缓存未命中时继续追踪。少量漫反射路径绕过两级缓存，提供新的历史样本。
 value.RADIANCE_CACHE_SCREEN_L1.0 = 关
 value.RADIANCE_CACHE_SCREEN_L1.1 = 开
 
@@ -131,8 +131,8 @@ value.RADIANCE_CACHE_MARK_TILE_SIZE.16 = 16x16 性能
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = 粗糙镜面终止阈值
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = 次级镜面路径进入辐射率缓存前所需的最小 PSR 级联粗糙度。数值越低性能越高，数值越高则能保留更清晰的反射。
 
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = 漫反射缓存起始跳数
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = 漫反射路径允许进入辐射率缓存的最早跳数。相机可见的第一个表面记为第 1 跳。数值越高缓存伪影越少，但会追踪更多光线。
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = L2 漫反射起始跳数
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = 世界空间 L2 缓存可替代漫反射续追的最早跳数。相机可见的第一个表面记为第 1 跳。数值越高，体素伪影越少，追踪的光线越多。
 
 option.VOXEL_SIZE = 缓存体素尺寸
 option.VOXEL_SIZE.comment = 单个辐射率缓存体素的边长（世界单位）。数值越小空间精度越高，可捕获更精细的光照细节，但覆盖相同体积需要更多体素块和内存。
@@ -286,9 +286,6 @@ option.MOMENT_DIFFUSE_LAMBDA = 漫反射响应 λ
 option.MOMENT_DIFFUSE_LAMBDA.comment = 控制漫反射光照变化检测对估计噪声的敏感度。提高此值可在光照变化时增大当前帧权重。设为 0 时关闭漫反射的快速响应。
 option.MOMENT_SPECULAR_LAMBDA = 镜面响应 λ
 option.MOMENT_SPECULAR_LAMBDA.comment = 控制各粗糙度下镜面光照变化检测的敏感度。提高此值可减轻历史拖影，也可能留下更多噪声。设为 0 时关闭镜面的快速响应。
-option.MOMENT_PROBE_RADIUS = 响应探针半径倍率
-option.MOMENT_PROBE_RADIUS.comment = 缩放比较当前与历史光照时使用的低分辨率采样半径。数值越高，采样覆盖的区域越大。
-suffix.MOMENT_PROBE_RADIUS = ×
 option.MOMENT_ROUGHNESS_GATE = 镜面粗糙度拒绝
 option.MOMENT_ROUGHNESS_GATE.comment = 提高此值可加强全分辨率镜面空域的粗糙度拒绝，并在重投影前后材质粗糙度变化时降低历史权重。
 option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = 镜面降噪粗糙度下限
