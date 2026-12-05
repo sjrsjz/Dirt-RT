@@ -24,6 +24,10 @@ option.RAY_BOUNCES = 光线弹射次数
 option.RAY_BOUNCES.comment = 每条相机路径最多访问的表面数。增加跳数可保留更深层的间接光与透射，但会直接增加 GPU 开销。
 option.TERRAIN_LIGHT_BVH = 地形发光面采样（LightBVH）
 option.TERRAIN_LIGHT_BVH.comment = 在首跳漫反射和满足条件的首次反射命中处采样地形发光面。需要支持 LightBVH 的 Vulkanite。
+option.TERRAIN_DI_RIS_CANDIDATES = 地形直射光 RIS 候选数
+option.TERRAIN_DI_RIS_CANDIDATES.comment = 用上一帧入射波瓣为 LightBVH 候选打分，选中一个候选后追踪可见性。设为 1 使用单候选 NEE，设为 0 关闭首跳漫反射的地形发光面 NEE。
+option.TERRAIN_DI_RIS_STRENGTH = 地形直射光 RIS 引导强度
+option.TERRAIN_DI_RIS_STRENGTH.comment = 控制重投影波瓣对发光面候选打分的影响。设为 0 使用普通单候选 NEE。
 
 option.PATH_GUIDING_STRENGTH = 路径引导强度
 option.PATH_GUIDING_STRENGTH.comment = 漫反射路径的 MaxEnt 引导强度，同时控制辐射率缓存探针的 MaxEnt+RIS 总引导概率；缓存探针始终保留至少 10% 均匀球面采样。提高可加快稳定场景收敛，过高则可能在光照变化后增加延迟或方差。
@@ -60,6 +64,10 @@ option.GI_CLAMP_MAX.comment = 间接光照在 MaxEnt 编码前的硬上限（逐
 # ===========================================================================
 # 材质
 # ===========================================================================
+option.RT_ENTITY_PBR = 实体 LabPBR
+option.RT_ENTITY_PBR.comment = 读取实体法线和镜面贴图。需要支持实体 PBR 的 Vulkanite。
+value.RT_ENTITY_PBR.0 = 关
+value.RT_ENTITY_PBR.1 = 开
 option.EON_ENABLED = EON 粗糙漫反射
 option.EON_ENABLED.comment = 使用能量守恒的 Oren--Nayar 漫反射模型并通过 MaxEnt 积分重建。粗糙表面的角度响应和白炉能量守恒更准确，但会增加着色器开销。
 value.EON_ENABLED.1 = 启用
@@ -288,5 +296,5 @@ option.MOMENT_SPECULAR_LAMBDA = 镜面响应 λ
 option.MOMENT_SPECULAR_LAMBDA.comment = 控制各粗糙度下镜面光照变化检测的敏感度。提高此值可减轻历史拖影，也可能留下更多噪声。设为 0 时关闭镜面的快速响应。
 option.MOMENT_ROUGHNESS_GATE = 镜面粗糙度拒绝
 option.MOMENT_ROUGHNESS_GATE.comment = 提高此值可加强全分辨率镜面空域的粗糙度拒绝，并在重投影前后材质粗糙度变化时降低历史权重。
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = 镜面降噪粗糙度下限
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = 全分辨率镜面空域滤波使用的最小感知粗糙度。时域响应直接比较前后帧的材质粗糙度。
+option.MOMENT_SPECULAR_DIRECTION_SCALE = 镜面角向拒绝强度
+option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = 控制全分辨率镜面空间滤波对主反射方向差的拒绝程度。设为 0 关闭这项角向权重。

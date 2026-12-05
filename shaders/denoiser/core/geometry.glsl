@@ -18,21 +18,14 @@ float momentPlaneDistance(vec3 plane, ivec2 center, ivec2 tap, float viewZ) {
     return min(residual / max(0.003 * abs(plane.x), 1e-8), 80.0);
 }
 
-// Keep significant bits for near-mirror roughness and cache its inverse.
-uint momentPackRoughness(float r) {
-    r = clamp(r, 0.0, 1.0);
-    float scaledInverse = r > 0.0 ? 1.0 / (max(r, 3.16227766016838e-8) * 1024.0) : 0.0;
-    return packHalf2x16(vec2(r * 1024.0, scaledInverse)) & 0x7fff7fffu;
+// Preserve near-mirror roughness in the low half and reserve the high half
+// for the measured angular standard deviation.
+uint momentPackRoughness(float r, float scatter) {
+    return packHalf2x16(vec2(clamp(r, 0.0, 1.0) * 1024.0, scatter));
 }
 
 float momentRoughness(uint words) {
     return unpackHalf2x16(words & 0x7fffu).x * (1.0 / 1024.0);
-}
-
-float momentSharpness(uint words) {
-    float inverse = unpackHalf2x16(words & 0x7fff0000u).y * 1024.0;
-    float inverse2 = inverse * inverse;
-    return min(inverse2 * inverse2, 1e30) - 1.0;
 }
 
 float momentAngularDistance(float sharpness, vec3 delta) {

@@ -21,6 +21,8 @@
 // -- Ray Tracing --
 #define RAY_BOUNCES 5 // Max ray bounces before termination. Higher = better image quality, lower FPS. [2 3 4 5 6 7]
 #define TERRAIN_LIGHT_BVH // Importance sample emissive terrain for primary diffuse and eligible reflected hits (requires Vulkanite LightBVH).
+#define TERRAIN_DI_RIS_CANDIDATES 4 // Primary diffuse LightBVH proposals per shadow ray. 0 disables primary terrain NEE, 1 selects ordinary NEE. [0 1 2 3 4 6 8]
+#define TERRAIN_DI_RIS_STRENGTH 1.0 // Strength of the reprojected denoised lobe when scoring terrain-light proposals. [0.0 0.1 0.25 0.5 0.75 1.0]
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
 #define SPECULAR_PATH_GUIDING_STRENGTH 0.5 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
 #define SUN_PATH_ROTATION 30.0 // Latitude-like sun path tilt. 30 degrees is the clear-sky spring reference used by the atmosphere calibration. [0 15 30 45 60 75 90]
@@ -31,6 +33,7 @@
 #define END_SKYBOX 1 // End skybox rendering. 1 = custom rune-ring skybox with FBM nebula background (higher GPU cost). 0 = fall back to atmospheric scattering + NEE (faster). [0 1]
 
 // -- Material --
+#define RT_ENTITY_PBR 1 // Use entity LabPBR maps from Vulkanite. [0 1]
 #define EON_ENABLED 1 // Enable energy-preserving Oren--Nayar rough diffuse. 0 keeps the legacy Disney/Lambert reconstruction. [0 1]
 #define DIFFUSE_CLOSURE 0 // Directional-moment decoder: sphere or geometric hemisphere. [0 1]
 #define DIFFUSE_CLOSURE_COMPARE 0 // Compare sphere on the left and hemisphere on the right, using identical moments. [0 1]

@@ -24,6 +24,10 @@ option.RAY_BOUNCES = Ray Bounces
 option.RAY_BOUNCES.comment = Maximum surfaces visited by each camera path. More bounces preserve deep indirect light and transmission at a direct GPU cost.
 option.TERRAIN_LIGHT_BVH = Terrain Light BVH
 option.TERRAIN_LIGHT_BVH.comment = Samples emissive terrain for primary diffuse lighting and eligible first reflection hits. Requires LightBVH support in Vulkanite.
+option.TERRAIN_DI_RIS_CANDIDATES = Terrain DI RIS Candidates
+option.TERRAIN_DI_RIS_CANDIDATES.comment = Number of LightBVH candidates scored by the previous-frame lobe for one visibility ray. Select 1 for single-candidate NEE or 0 to disable primary diffuse terrain NEE.
+option.TERRAIN_DI_RIS_STRENGTH = Terrain DI RIS Guide Strength
+option.TERRAIN_DI_RIS_STRENGTH.comment = Controls how strongly the reprojected lobe influences the selection of a terrain emitter. Select 0 for ordinary single-candidate NEE.
 
 option.PATH_GUIDING_STRENGTH = Path Guiding Strength
 option.PATH_GUIDING_STRENGTH.comment = MaxEnt guiding strength for diffuse paths and the total MaxEnt+RIS guided probability for radiance-cache probes. Cache probes always retain at least 10% uniform-sphere sampling. Higher values can converge faster in stable scenes; excessive values can increase lag or variance after lighting changes.
@@ -60,6 +64,10 @@ option.GI_CLAMP_MAX.comment = Hard ceiling on indirect lighting (per-channel) be
 # ===========================================================================
 # Material
 # ===========================================================================
+option.RT_ENTITY_PBR = Entity LabPBR
+option.RT_ENTITY_PBR.comment = Reads entity normal and specular maps. Requires a Vulkanite build with entity PBR support.
+value.RT_ENTITY_PBR.0 = Off
+value.RT_ENTITY_PBR.1 = On
 option.EON_ENABLED = EON Rough Diffuse
 option.EON_ENABLED.comment = Uses the energy-preserving Oren--Nayar diffuse model with MaxEnt integration. This improves rough-surface response and white-furnace energy conservation at a higher shader cost.
 value.EON_ENABLED.1 = Enabled
@@ -288,5 +296,5 @@ option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
 option.MOMENT_SPECULAR_LAMBDA.comment = Sensitivity of the reflection lighting-change detector at all roughnesses. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
 option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
 option.MOMENT_ROUGHNESS_GATE.comment = Higher values reject neighbors with different roughness in full-resolution specular filtering and reduce history retention when the reprojected material roughness changes.
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR = Specular Denoiser Roughness Floor
-option.MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR.comment = Minimum perceptual roughness used by the full-resolution specular spatial filter. The response detector compares material roughness across frames.
+option.MOMENT_SPECULAR_DIRECTION_SCALE = Specular Direction Rejection
+option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = Controls rejection of different reflection directions in the full-resolution spatial filter. Select 0 to disable this directional term.

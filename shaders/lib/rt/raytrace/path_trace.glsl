@@ -168,7 +168,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             }
         }
 
-        #if defined(FIRST_LOBE_DIFFUSE) && defined(TERRAIN_LIGHT_BVH)
+        #if defined(FIRST_LOBE_DIFFUSE) && defined(TERRAIN_LIGHT_BVH) && TERRAIN_DI_RIS_CANDIDATES > 0
         lastTerrainNee = isEyeInWater <= 1u && lobes.P_diff > 1e-8 && vltTerrainLightCount() != 0u;
         if (lastTerrainNee) {
             terrainGeometryNormal = geometryNormal;
@@ -179,8 +179,8 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             #endif
             vec3 wi, Li;
             float lightPdf;
-            if (sampleDirectTerrainLight(fb.p + geometryNormal * 0.001,
-                    geometryNormal, terrainSamplingNormal, isEyeInWater == 1u, wi, Li, lightPdf)) {
+            if (sampleGuidedTerrainLight(fb.p + geometryNormal * 0.001,
+                    geometryNormal, terrainSamplingNormal, isEyeInWater == 1u, guide, wi, Li, lightPdf)) {
                 vec3 incident = primaryDiffuseLightSample(wi, Li, lightPdf,
                     guide, -fb.rd_i, macroNormal, surf.R.x);
                 if (!any(isnan(incident)) && !any(isinf(incident))) {

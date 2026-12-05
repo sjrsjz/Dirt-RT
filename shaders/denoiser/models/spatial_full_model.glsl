@@ -1,18 +1,39 @@
-// Full-resolution exp(-x^2) model trained with center Neff.
-// Pair parameters are mass, luminance coefficient, direction coefficient and factor loading.
-// SHA-256: 6241ff1ea9b0b6d74be38d75a0e8c8a8fc11c68fa90a335b2ef3d75c1d26b488
-const float momentSpatialPrior = 1.39747941;
+// Full-resolution rank-one model and refitted exp(-x^2) variance gate.
+// Each tap pair stores mass, luma coefficient, direction coefficient and factor loading.
+// l1.json SHA-256: b46d1e048641fa34240c5c826d9c4f1f07046d365200272b008d9f6a4f428a5e
+// variance-gate.json SHA-256: 583045a43c0bc4a34f7dcb599ea46f22415dd32a38a595090d8532d6f63a5fd0
+const float momentSpatialPrior = 0.987630785;
 
+#if MOMENT_LEVEL == 1
+const float momentSpatialKernelVariance = 0.961827419;
+const vec3 momentSpatialVarianceFit = vec3(127.749755, 1.0001874, 0.702805519);
+#elif MOMENT_LEVEL == 2
+const float momentSpatialKernelVariance = 1.54479573;
+const vec3 momentSpatialVarianceFit = vec3(978.557129, -0.477747977, 2.56269956);
+#elif MOMENT_LEVEL == 3
+const float momentSpatialKernelVariance = 10.8177619;
+const vec3 momentSpatialVarianceFit = vec3(6897.87688, -0.433906734, -8.72575474);
+#elif MOMENT_LEVEL == 4
+const float momentSpatialKernelVariance = 44.8419627;
+const vec3 momentSpatialVarianceFit = vec3(17676.8321, -0.735569239, -5.79407978);
+#elif MOMENT_LEVEL == 5
+const float momentSpatialKernelVariance = 169.631583;
+const vec3 momentSpatialVarianceFit = vec3(99775.6085, -0.334454745, -4.96637344);
+#elif MOMENT_LEVEL == 6
+const float momentSpatialKernelVariance = 769.440547;
+const vec3 momentSpatialVarianceFit = vec3(272830.691, -0.208733812, -4.16353464);
+#endif
+
+// The validated center has zero rejection distance and already lives in registers.
 void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
         vec2 centerPopulation, MomentSpatialGuide guide, ivec2 p, ivec2 size) {
 #if MOMENT_LEVEL == 1
-    const float centerMass = 0.215214089;
-    const vec4 pair0 = vec4(0.108919993, 0.17491065, 0.133799687, 0.0);
-    const vec4 pair1 = vec4(0.111304216, 0.185226291, 0.142460898, 0.0);
-    const vec4 pair2 = vec4(0.0688487664, 0.0608767495, 0.0551332459, 0.0);
-    const vec4 pair3 = vec4(0.103319995, 0.057845071, 0.0524549969, 0.0);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    const float centerMass = 0.213717759;
+    const vec4 pair0 = vec4(0.121113189, 0.236285076, 0.171281934, 0.0);
+    const vec4 pair1 = vec4(0.129611418, 0.290779054, 0.198981106, 0.0);
+    const vec4 pair2 = vec4(0.0508594327, 0.144351706, 0.140792206, 0.0);
+    const vec4 pair3 = vec4(0.0915570781, 0.15098235, 0.158108234, 0.0);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(0.661254227, 0.750884295);
         ivec2 offset = ivec2(roundEven(v));
@@ -46,13 +67,12 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             pair3.x, pair3.yz, pair3.w, false);
     }
 #elif MOMENT_LEVEL == 2
-    const float centerMass = 0.212052271;
-    const vec4 pair0 = vec4(0.119428858, 0.0705526471, 0.0656181499, 0.0);
-    const vec4 pair1 = vec4(0.137196124, 0.0654476583, 0.0603991449, 0.0);
-    const vec4 pair2 = vec4(0.0674874932, 0.0368092805, 0.033703506, 0.0);
-    const vec4 pair3 = vec4(0.0698613822, 0.0334508307, 0.0305688679, 0.0);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    const float centerMass = 0.230247542;
+    const vec4 pair0 = vec4(0.138056666, 0.116965763, 0.105767034, 0.0);
+    const vec4 pair1 = vec4(0.140283912, 0.0889493674, 0.0815402046, 0.0);
+    const vec4 pair2 = vec4(0.0509745404, 0.0408017896, 0.038740404, 0.0);
+    const vec4 pair3 = vec4(0.0555610992, 0.0601019673, 0.0578315072, 5.43081387e-06);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(2.42780471, -0.452233881);
         ivec2 offset = ivec2(roundEven(v));
@@ -86,13 +106,12 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             pair3.x, pair3.yz, pair3.w, false);
     }
 #elif MOMENT_LEVEL == 3
-    const float centerMass = 0.218438208;
-    const vec4 pair0 = vec4(0.0997845903, 0.0572717413, 0.0491038635, 0.731071413);
-    const vec4 pair1 = vec4(0.101656504, 0.0593620874, 0.051208064, 0.612656713);
-    const vec4 pair2 = vec4(0.0868124217, 0.0767305195, 0.0649259537, 0.237957388);
-    const vec4 pair3 = vec4(0.10252738, 0.0795635283, 0.0669222921, 0.187558994);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    const float centerMass = 0.214343384;
+    const vec4 pair0 = vec4(0.0861675441, 0.302119732, 0.091801323, 0.751641452);
+    const vec4 pair1 = vec4(0.10468021, 0.188340113, 0.0661164001, 0.567903817);
+    const vec4 pair2 = vec4(0.0887033269, 0.146733418, 0.0699230507, 0.317525268);
+    const vec4 pair3 = vec4(0.113277249, 0.0943553895, 0.054823149, 0.246866688);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(3.46919608, 0.500596762);
         ivec2 offset = ivec2(roundEven(v));
@@ -126,17 +145,16 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             pair3.x, pair3.yz, pair3.w, false);
     }
 #elif MOMENT_LEVEL == 4
-    const float centerMass = 0.00291158538;
-    const vec4 pair0 = vec4(0.0844869465, 0.551946878, 0.492373198, 0.121261112);
-    const vec4 pair1 = vec4(0.0985808894, 0.457478881, 0.393957019, 0.181890905);
-    const vec4 pair2 = vec4(0.152917489, 0.364194334, 0.304329604, 0.192936465);
-    const vec4 pair3 = vec4(0.162558913, 0.246695384, 0.197864652, 0.272742063);
+    const float centerMass = 0.00359998201;
+    const vec4 pair0 = vec4(0.088796556, 1.48839378, 0.284466028, 0.133678168);
+    const vec4 pair1 = vec4(0.109315038, 0.272960395, 0.178252533, 0.207430795);
+    const vec4 pair2 = vec4(0.150900885, 0.331550062, 0.501522124, 0.226433799);
+    const vec4 pair3 = vec4(0.14918755, 0.284500301, 0.191631079, 0.31740129);
     uint code = texelFetch(momentFilterTable, p & 255, 0).x;
     code = (code + ((uint(frame_id) * 0x9e3779b9u) >> 24u)) & 255u;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(2.91435385, -0.817312956);
         ivec2 offset = ivec2(roundEven(vec2(cs * v.x - sn * v.y, sn * v.x + cs * v.y)));
@@ -170,17 +188,16 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             pair3.x, pair3.yz, pair3.w, false);
     }
 #elif MOMENT_LEVEL == 5
-    const float centerMass = 0.0404618308;
-    const vec4 pair0 = vec4(0.0822872221, 0.252631366, 0.247295782, 0.580758512);
-    const vec4 pair1 = vec4(0.10419073, 0.291342527, 0.272681683, 0.524754524);
-    const vec4 pair2 = vec4(0.145562083, 0.321953446, 0.299029499, 0.454294354);
-    const vec4 pair3 = vec4(0.147729054, 0.351898789, 0.315718055, 0.439337015);
+    const float centerMass = 0.0468649007;
+    const vec4 pair0 = vec4(0.0878223926, 0.260012746, 0.130839616, 0.552764952);
+    const vec4 pair1 = vec4(0.105848357, 0.361884147, 0.257026523, 0.524377465);
+    const vec4 pair2 = vec4(0.140721217, 0.34173131, 0.214311406, 0.49019444);
+    const vec4 pair3 = vec4(0.142175585, 0.370429933, 0.34266451, 0.469557881);
     uint code = texelFetch(momentFilterTable, p & 255, 0).y;
     code = (code + ((uint(frame_id) * 0x6a09e667u) >> 24u)) & 255u;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(6.26484776, 0.768281102);
         ivec2 offset = ivec2(roundEven(vec2(cs * v.x - sn * v.y, sn * v.x + cs * v.y)));
@@ -214,16 +231,15 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             pair3.x, pair3.yz, pair3.w, false);
     }
 #elif MOMENT_LEVEL == 6
-    const float centerMass = 0.0801399797;
-    const vec4 pair0 = vec4(0.0693359599, 0.311278194, 0.314531386, 0.3406066);
-    const vec4 pair1 = vec4(0.117892988, 0.336257577, 0.340738595, 0.381823629);
-    const vec4 pair2 = vec4(0.138931826, 0.368941724, 0.366579205, 0.366322845);
-    const vec4 pair3 = vec4(0.133769214, 0.367573202, 0.371035159, 0.350140452);
+    const float centerMass = 0.0905014426;
+    const vec4 pair0 = vec4(0.07628984, 0.458909452, 0.258984238, 0.303721219);
+    const vec4 pair1 = vec4(0.11718519, 0.529255271, 0.351437181, 0.315018892);
+    const vec4 pair2 = vec4(0.13243103, 0.58475697, 0.36256367, 0.296601355);
+    const vec4 pair3 = vec4(0.128843263, 0.539820671, 0.353446215, 0.27799803);
     uint code = texelFetch(momentFilterTable, p & 255, 0).z;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size,
-        centerMass, vec2(0.0), 1.0, true);
+    momentAccumulateSpatialTap(sum, center, 0.0, centerMass, 1.0);
     {
         const vec2 v = vec2(18.3931217, 0.845025361);
         ivec2 offset = ivec2(roundEven(vec2(cs * v.x - sn * v.y, sn * v.x + cs * v.y)));

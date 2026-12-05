@@ -34,18 +34,20 @@ vec3 evaluateTerrainEmitter(SurfaceRayPayload hit, SurfaceGeometry surface,
     return pow(albedo * surface.tint, vec3(2.2)) * emission;
 }
 
-bool sampleDirectTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
-    out vec3 wi, out vec3 radiance, out float pdf) {
-    VltLightSample light;
+bool sampleTerrainLightCandidate(vec3 origin, vec3 geometricNormal, vec3 samplingNormal,
+    out VltLightSample light, out vec3 wi, out float distance) {
     vec3 xi = vec3(getRandom(), getRandom(), getRandom());
     if (!vltSampleTerrainLight(origin, xi, light) || isinf(light.pdf)) return false;
 
     vec3 offset = light.position - origin;
-    float distance = length(offset);
+    distance = length(offset);
     if (!terrainLightInRange(distance)) return false;
     wi = offset / distance;
-    if (!terrainLightInHemisphere(wi, geometricNormal, samplingNormal)) return false;
+    return terrainLightInHemisphere(wi, geometricNormal, samplingNormal);
+}
 
+bool traceTerrainLight(vec3 origin, VltLightSample light, vec3 wi, float distance,
+    bool inWater, out vec3 radiance) {
     // Match the BSDF continuation's first-hit visibility, including cutouts.
     // Transmission through another surface is a separate path vertex.
     float tolerance = max(0.002, distance * 2e-6);
@@ -66,9 +68,56 @@ bool sampleDirectTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNo
     vec3 transmittance = inWater ? waterVolumeTransmittance(t)
         : outsideMediumTransmittance(t, origin.y, wi.y);
     radiance = emission * transmittance;
-    pdf = light.pdf;
     return any(greaterThan(radiance, vec3(0.0))) && !any(isnan(radiance)) && !any(isinf(radiance));
 }
+
+bool sampleDirectTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
+    out vec3 wi, out vec3 radiance, out float pdf) {
+    VltLightSample light;
+    float distance;
+    if (!sampleTerrainLightCandidate(origin, geometricNormal, samplingNormal, light, wi, distance))
+        return false;
+    pdf = light.pdf;
+    return traceTerrainLight(origin, light, wi, distance, inWater, radiance);
+}
+
+#if defined(FIRST_LOBE_DIFFUSE) && TERRAIN_DI_RIS_CANDIDATES > 0
+bool sampleGuidedTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
+    GuideInfo guide, out vec3 wi, out vec3 radiance, out float pdf) {
+#if TERRAIN_DI_RIS_CANDIDATES > 1
+    float strength = clamp(TERRAIN_DI_RIS_STRENGTH * guide.prob, 0.0, 1.0);
+    if (strength > 0.0) {
+        VltLightSample selected;
+        float sum = 0.0, selectedScore = 0.0;
+        for (int i = 0; i < TERRAIN_DI_RIS_CANDIDATES; ++i) {
+            VltLightSample light;
+            vec3 direction;
+            float distance;
+            if (!sampleTerrainLightCandidate(origin, geometricNormal, samplingNormal,
+                    light, direction, distance)) continue;
+            float density = maxent_guiding_pdf(direction, guide.axis, guide.kappa);
+            float score = mix(1.0, clamp(2.0 * PI * density, 0.25, 4.0), strength);
+            sum += score;
+            if (getRandom() * sum < score) {
+                selected = light;
+                selectedScore = score;
+            }
+        }
+        if (selectedScore <= 0.0) return false;
+        vec3 offset = selected.position - origin;
+        float distance = length(offset);
+        wi = offset / distance;
+        if (!traceTerrainLight(origin, selected, wi, distance, inWater, radiance)) return false;
+        // Keep the original LightBVH PDF for both sides of MIS. Invalid
+        // candidates contribute zero and still count toward the draw budget.
+        pdf = selected.pdf;
+        radiance *= sum / (float(TERRAIN_DI_RIS_CANDIDATES) * selectedScore);
+        return true;
+    }
+#endif
+    return sampleDirectTerrainLight(origin, geometricNormal, samplingNormal, inWater, wi, radiance, pdf);
+}
+#endif
 
 float terrainLightHitPdf(vec3 origin, vec3 hit, float distance, vec3 wi,
     vec3 geometricNormal, vec3 samplingNormal, SurfaceRayPayload intersection) {

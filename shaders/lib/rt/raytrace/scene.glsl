@@ -1,6 +1,10 @@
 #ifndef DIRT_RT_RAYTRACE_SCENE_GLSL
 #define DIRT_RT_RAYTRACE_SCENE_GLSL
 
+#if RT_ENTITY_PBR
+#include "/lib/rt/vulkanite/entity_pbr.glsl"
+#endif
+
 // Ray traversal, material decoding and primary-space helpers.
 
 SurfaceRayPayload traceSurfaceRay(vec3 origin, vec3 direction,
@@ -131,6 +135,10 @@ Material evaluateMaterial(SurfaceRayPayload hit, SurfaceGeometry surface,
             surface.atlas, size, filterValue, false);
         specular = vec4(0.0, 0.04, 0.0, 1.0);
         mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
+        #if RT_ENTITY_PBR
+        rtSampleEntityPbr(uint(index), surface.uv, surface.atlas, footprint, size,
+            filterValue, mappedNormal, specular);
+        #endif
     } else {
         ivec2 size = textureSize(blockTex, 0);
         RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, true);

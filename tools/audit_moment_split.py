@@ -79,7 +79,7 @@ uvec4 momentLoadGuide(ivec2 p) {
 #if MOMENT_PROBE
     return momentPackProbeGuide(p, 4 * p, 4.0, 1.0, 0u);
 #else
-    return uvec4(floatBitsToUint(4.0), 0u, momentPackRoughness(0.5), 0u);
+    return uvec4(floatBitsToUint(4.0), 0u, momentPackRoughness(0.5, 0.0), 0u);
 #endif
 }
 
@@ -108,7 +108,12 @@ void main() {
 #endif
     MomentSpatialSum sum = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
     vec2 centerPopulation = momentSpatialPopulation(center);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, offset,
+    vec2 weightedCenter = centerPopulation;
+#if !MOMENT_PROBE
+    guide.tapVarianceScale = momentSpatialTapVarianceScale(center.q);
+    weightedCenter *= 2.0 - guide.tapVarianceScale;
+#endif
+    momentSpatialTap(sum, center, weightedCenter, guide, p, offset,
         ivec2(2, 1), 0.5, vec2(0.5, 0.0), 0.0, false);
     result[test] = vec4(sum.mass, centerPopulation.x, momentSpatialPopulation(neighbor).x, center.q);
 }
@@ -117,6 +122,9 @@ void main() {
 
 def check_spatial_confidence(ctx, report_dir):
     cases = ('64_from_1_spp', '1_from_64_spp', '64_from_64_spp', '1_from_1_spp')
+    model = (ROOT/'shaders/denoiser/models/spatial_full_model.glsl').read_text(encoding='utf-8')
+    fit = re.search(r'momentSpatialVarianceFit = vec3\(([^)]+)\)', model)[1]
+    pivot, bias, slope = map(float, fit.split(','))
     weights = {}
     for probe, scale in enumerate(('full', 'probe')):
         for specular, channel in enumerate(('diffuse', 'specular')):
@@ -131,7 +139,13 @@ def check_spatial_confidence(ctx, report_dir):
             ctx.memory_barrier()
             weight, center, neighbor, q = np.frombuffer(buffer.read(), '<f4').reshape(4, 4).T
             np.testing.assert_array_equal(q, [0.125, 1.0, 0.125, 1.0])
-            residual = (0.5 / np.sqrt((center + neighbor) * q**2)).astype('f2').astype('f4')
+            if probe:
+                variance = (center + neighbor) * q**2
+            else:
+                confidence = 1.0 / (1.0 + (pivot*q**2)**4)
+                tap = 2.0 / (1.0 + np.exp(-(bias + slope*confidence)))
+                variance = ((2.0 - tap)*center + tap*neighbor) * q**2
+            residual = (0.5 / np.sqrt(variance)).astype('f2').astype('f4')
             squared = (residual * residual).astype('f2').astype('f4')
             expected = 0.5 * np.exp(-np.sqrt(squared) if probe else -squared)
             expected = np.where(expected >= 2**-14, expected.astype('f2'), expected)
@@ -194,9 +208,9 @@ def run_variant(ctx, fixture, fast):
         texture.write(bytes(shape[0] * shape[1] * components * 4))
         textures[name] = texture
     image_units = {name: unit for unit, name in enumerate(guide_types)}
-    table = ROOT / 'shaders/denoiser/textures/moment_rotation_256x256.rgba8ui'
+    table = ROOT / 'shaders/denoiser/textures/moment_filter_table.rgba8ui'
     assert not json.loads(table.with_suffix('.rgba8ui.mcmeta').read_text())['texture']['blur']
-    textures['momentFilterTable'] = ctx.texture((256, 256), 4, table.read_bytes(), dtype='u1')
+    textures['momentFilterTable'] = ctx.texture((256, 281), 4, table.read_bytes(), dtype='u1')
     texture_units = {name: unit for unit, name in enumerate(textures)}
     for name, unit in texture_units.items():
         textures[name].filter = (moderngl.NEAREST, moderngl.NEAREST)
@@ -205,7 +219,6 @@ def run_variant(ctx, fixture, fast):
     def compile_compute(entry):
         source = gl_source(ROOT/'shaders', entry, {
             'MOMENT_HISTORY_CAP': 4,
-            'MOMENT_SPECULAR_ANGULAR_ROUGHNESS_FLOOR': 0.0,
         })
         if not fast:
             source = re.sub(r'^#define MOMENT_FAST_RESPONSE\b.*', '', source, flags=re.M)
@@ -366,11 +379,12 @@ def run_variant(ctx, fixture, fast):
                 np.testing.assert_allclose(r[center][6] ** 2, expected_b, rtol=0.002)
             assert 0.0 < t[center][7] <= r[center][7]
         if f in (7, 8):
-            # At roughness zero the neighboring view rays have distinct axes.
-            # Further spatial stages must preserve the isolated reflected ray.
-            np.testing.assert_allclose(filtered[1][center], raw[1][center], atol=0.001)
-            assert filtered[1][center][3] == 128.0
-            assert np.count_nonzero(filtered[1][:, :, 3]) == 1
+            # A planar mirror has distinct axes at adjacent pixels. The
+            # projected kernel footprint gives these pixels finite support.
+            assert raw[1][center][3] == 128.0
+            assert 0.0 < filtered[1][center][7] < raw[1][center][7]
+            assert 0.0 < filtered[1][center][3] < 128.0
+            assert np.count_nonzero(filtered[1][:, :, 3]) > 1
             np.testing.assert_allclose(raw[1][center][7], 1/np.sqrt(f - 6), atol=0.001)
 
         np.testing.assert_array_equal(plane(diffuse, 3), plane(diffuse, 6 + f % 2))

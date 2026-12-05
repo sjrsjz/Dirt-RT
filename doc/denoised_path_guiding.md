@@ -23,5 +23,22 @@ A tagged geometry record supplies accepted coverage. Publication replaces
 the writable history with the exact final FP16 moment packet. The guide
 direction view reads the axis of that final packet.
 
+## Terrain direct-light resampling
+
+The first diffuse vertex draws $M$ emissive terrain candidates from LightBVH.
+The reprojected full-resolution lobe scores each eligible direction. A weighted
+reservoir selects candidate $j$ with probability $s_j/\sum_i s_i$. One shadow
+ray evaluates the selected emitter. The contribution is multiplied by
+$\sum_i s_i/(M s_j)$, with invalid draws counted in $M$ at zero score. Both
+balance weights continue to use the original LightBVH PDF and the actual
+diffuse continuation PDF. [Terrain light sampling](../shaders/lib/rt/vulkanite/terrain_lights.glsl)
+
+The Ray Tracing menu defaults to four candidates and guide strength 1.
+Candidate scoring multiplies that strength by the existing path guide
+probability, which accounts for lobe concentration and reprojected coverage.
+One candidate or zero effective strength uses ordinary single-candidate NEE.
+Zero candidates disables the primary terrain NEE term and its complementary
+MIS term. [Ray tracing settings](../shaders/lib/settings.glsl)
+
 `python -B tools/audit_denoised_path_guide.py` checks RT ordering, buffer
 layout, reprojection ownership, and the complementary sun MIS paths.

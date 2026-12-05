@@ -115,6 +115,12 @@ RtTextureFilter rtPrepareTextureFilter(ivec2 baseTextureSize, vec4 atlas,
     return filterValue;
 }
 
+vec4 rtEntityFilterBounds(ivec2 baseTextureSize, vec4 atlas, float lod) {
+    // Clamp the entire coarser trilinear footprint to the skin's island.
+    vec2 inset = min(0.5 * exp2(ceil(lod)) / vec2(baseTextureSize), 0.5 * atlas.zw);
+    return vec4(atlas.xy + inset, atlas.xy + atlas.zw - inset);
+}
+
 vec4 rtSampleAnisotropic(sampler2D textureSampler, vec2 uv, vec4 atlas,
         ivec2 baseTextureSize, RtTextureFilter filterValue, bool wrapWithinAtlasBox) {
     float invTapCount = 1.0 / float(filterValue.taps);
@@ -132,17 +138,13 @@ vec4 rtSampleAnisotropic(sampler2D textureSampler, vec2 uv, vec4 atlas,
             result += textureLod(textureSampler, sampleUV, filterValue.lod);
         }
     } else {
-        // Clamp the entire coarser trilinear footprint to the skin's island.
-        vec2 inset = min(0.5 * exp2(ceil(filterValue.lod)) / vec2(baseTextureSize),
-            0.5 * atlas.zw);
-        vec2 lo = atlas.xy + inset;
-        vec2 hi = atlas.xy + atlas.zw - inset;
+        vec4 bounds = rtEntityFilterBounds(baseTextureSize, atlas, filterValue.lod);
         if (filterValue.taps == 1)
-            return textureLod(textureSampler, clamp(uv, lo, hi), filterValue.lod);
+            return textureLod(textureSampler, clamp(uv, bounds.xy, bounds.zw), filterValue.lod);
         for (int tap = 0; tap < 8; ++tap) {
             if (tap >= filterValue.taps) break;
             float offset = (float(tap) + 0.5) * invTapCount - 0.5;
-            vec2 sampleUV = clamp(uv + filterValue.axis * offset, lo, hi);
+            vec2 sampleUV = clamp(uv + filterValue.axis * offset, bounds.xy, bounds.zw);
             result += textureLod(textureSampler, sampleUV, filterValue.lod);
         }
     }
@@ -159,16 +161,28 @@ vec4 rtSampleAnisotropic(sampler2D textureSampler, vec2 uv, vec4 atlas,
 // R=255 is also a semantic endpoint: it means exactly zero GGX alpha. Preserve
 // that endpoint from the same base-level texel so filtering cannot turn an
 // authored delta reflector into a finite-width lobe.
-vec4 rtFetchAtlasSemanticTexel(sampler2D textureSampler, vec2 uv,
-        vec4 atlas, ivec2 baseTextureSize) {
+ivec2 rtAtlasSemanticTexel(vec2 uv, vec4 atlas, ivec2 baseTextureSize, bool wrapWithinAtlasBox) {
     ivec2 spriteOrigin = ivec2(round(atlas.xy * vec2(baseTextureSize)));
     ivec2 spriteSize = max(ivec2(round(atlas.zw
         * vec2(baseTextureSize))), ivec2(1));
     vec2 safeExtent = max(atlas.zw, vec2(1e-12));
-    vec2 local = fract((uv - atlas.xy) / safeExtent);
+    vec2 local = (uv - atlas.xy) / safeExtent;
+    local = wrapWithinAtlasBox ? fract(local) : clamp(local, 0.0, 1.0);
     ivec2 localTexel = min(ivec2(floor(local * vec2(spriteSize))),
         spriteSize - ivec2(1));
-    return texelFetch(textureSampler, spriteOrigin + localTexel, 0);
+    ivec2 texel = spriteOrigin + localTexel;
+    return wrapWithinAtlasBox ? texel : clamp(texel, ivec2(0), baseTextureSize - 1);
+}
+
+vec4 rtFetchAtlasSemanticTexel(sampler2D textureSampler, vec2 uv,
+        vec4 atlas, ivec2 baseTextureSize) {
+    return texelFetch(textureSampler, rtAtlasSemanticTexel(uv, atlas, baseTextureSize, true), 0);
+}
+
+vec4 rtResolveLabPbrSpecular(float filteredSmoothness, vec4 semantic) {
+    // The two highest smoothness codes use the mirror path.
+    float smoothness = semantic.r > (253.5 / 255.0) ? 1.0 : filteredSmoothness;
+    return vec4(smoothness, semantic.gba);
 }
 
 vec4 rtSampleLabPbrSpecular(sampler2D textureSampler, vec2 uv,
@@ -177,11 +191,7 @@ vec4 rtSampleLabPbrSpecular(sampler2D textureSampler, vec2 uv,
         baseTextureSize, filterValue, true);
     vec4 semantic = rtFetchAtlasSemanticTexel(
         textureSampler, uv, atlas, baseTextureSize);
-    // LabPBR smoothness is an 8-bit channel. This half-code threshold selects
-    // only the value 255; 254 and below retain the filtered continuous value.
-    float smoothness = semantic.r > (253.5 / 255.0)
-        ? 1.0 : filtered.r;
-    return vec4(smoothness, semantic.gba);
+    return rtResolveLabPbrSpecular(filtered.r, semantic);
 }
 
 vec3 rtCameraRayDirection(vec2 pixel, vec2 launchSize,

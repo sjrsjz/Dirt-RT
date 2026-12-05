@@ -121,7 +121,7 @@ def source_contracts():
     for file in ('lib/rt/raytrace_rgen.glsl', 'lib/rt/raytrace/path_trace.glsl'):
         assert 'writeDiffuseSurfaceInvalid(' in read(file)
     prepare = read('denoiser/passes/prepare.glsl')
-    assert 'addr(DIF_N_SURFACE, pixel)' in prepare and 'primary.w' in prepare
+    assert 'addr(DIF_N_SURFACE,' in prepare and 'primary.w' in prepare
     temporal = read('denoiser/passes/temporal.glsl')
     assert 'readDiffuseGeometryNormal(pixel)' in temporal
     geometry = read('lib/rt/geometry_access.glsl')

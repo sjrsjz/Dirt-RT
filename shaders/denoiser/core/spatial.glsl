@@ -2,12 +2,18 @@
 #include "/denoiser/core/state.glsl"
 #include "/denoiser/core/geometry.glsl"
 #include "/lib/common/oct_encode.glsl"
+#if MOMENT_SPECULAR && !MOMENT_PROBE
+#include "/denoiser/core/specular_guide.glsl"
+#endif
 
 vec2 momentSpatialPopulation(MomentState s);
 
 struct MomentSpatialGuide {
     vec3 plane;
     ivec2 representative;
+#if !MOMENT_PROBE
+    float tapVarianceScale;
+#endif
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     vec3 axis;
     float roughness;
@@ -25,9 +31,10 @@ struct MomentSpatialSum {
 };
 
 float momentSpatialLightDistance(MomentState center, vec2 centerPopulation,
-        MomentState s, vec2 gate) {
+        MomentState s, vec2 gate, float tapVarianceScale) {
     // Only the receiving pixel sets the sampling scale for spatial rejection.
-    vec2 variance = (center.q * center.q) * (centerPopulation + momentSpatialPopulation(s));
+    vec2 variance = (center.q * center.q) *
+        fma(vec2(tapVarianceScale), momentSpatialPopulation(s), centerPopulation);
     vec2 scale = gate * inversesqrt(max(variance, vec2(1e-20)));
     vec4 residual = clamp((center.mean - s.mean) * vec4(vec3(scale.y), scale.x),
         vec4(-80.0), vec4(80.0));
@@ -91,9 +98,9 @@ vec2 momentSpatialTap(inout MomentProbePairSum sum, MomentProbePair center,
     float geometry = momentPlaneDistance(guide.plane, guide.representative,
         sampleGuide.representative, sampleGuide.depth);
     float currentDistance = momentSpatialLightDistance(center.current, centerPopulation[0],
-        samplePair.current, gate);
+        samplePair.current, gate, 1.0);
     float historyDistance = momentSpatialLightDistance(center.history, centerPopulation[1],
-        samplePair.history, gate);
+        samplePair.history, gate, 1.0);
     vec2 weightedQ;
     weightedQ.x = momentAccumulateSpatialTap(sum.current, samplePair.current,
         currentDistance + geometry, mass, factor);
@@ -127,7 +134,12 @@ float momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
     MomentState s = momentRead(momentLoadSignal(t));
     if (s.q <= 0.0) return 0.0;
 
-    float distance = momentSpatialLightDistance(center, centerPopulation, s, gate);
+#if MOMENT_PROBE
+    const float tapVarianceScale = 1.0;
+#else
+    float tapVarianceScale = g.tapVarianceScale;
+#endif
+    float distance = momentSpatialLightDistance(center, centerPopulation, s, gate, tapVarianceScale);
     distance += momentPlaneDistance(g.plane, g.representative, representative, depth);
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     if (!centerTap) {
@@ -187,6 +199,16 @@ vec2 momentSpatialPopulation(MomentState s) {
     return momentGatePopulation(s, momentSpatialPrior);
 }
 
+#if !MOMENT_PROBE
+float momentSpatialTapVarianceScale(float q) {
+    float countRatio = momentSpatialVarianceFit.x * (q * q);
+    float ratio2 = countRatio * countRatio;
+    float confidence = 1.0 / (1.0 + ratio2 * ratio2);
+    float logit = fma(momentSpatialVarianceFit.z, confidence, momentSpatialVarianceFit.y);
+    return 2.0 / (1.0 + exp(-logit));
+}
+#endif
+
 MomentState momentFinishSpatial(MomentSpatialSum sum, MomentState center) {
     if (sum.mass <= 1e-15) return center;
     float inverse = 1.0 / sum.mass;
@@ -227,13 +249,21 @@ uvec4 momentSpatialFilter(ivec2 p, ivec2 size) {
     MomentSpatialGuide guide;
     guide.plane = momentSpatialPlane(c, p, size);
     guide.representative = c.representative;
+#if !MOMENT_PROBE
+    guide.tapVarianceScale = momentSpatialTapVarianceScale(center.q);
+#endif
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     guide.axis = decodeNormalU(words.y);
     guide.roughness = momentRoughness(words.z);
-    guide.sharpness = momentSharpness(words.z);
+    float scatter = unpackHalf2x16(words.z).y;
+    guide.sharpness = MOMENT_SPECULAR_DIRECTION_SCALE *
+        momentSpecularFootprintSharpness(p, size, guide.roughness, scatter, momentSpatialKernelVariance);
 #endif
     MomentSpatialSum sum = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
     vec2 centerPopulation = momentSpatialPopulation(center);
+#if !MOMENT_PROBE
+    centerPopulation *= 2.0 - guide.tapVarianceScale;
+#endif
     momentFilterTaps(sum, center, centerPopulation, guide, p, size);
     return momentPack(momentFinishSpatial(sum, center));
 }

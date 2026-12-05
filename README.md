@@ -2,73 +2,41 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Dirt RT is a real-time path-tracing shader pack for Minecraft. Built for Vulkanite, it combines multi-bounce ray tracing, physically based materials, directional light reconstruction, path guiding, and spatiotemporal denoising in a complete real-time rendering pipeline.
-
-> [!IMPORTANT]
-> Dirt RT requires a Vulkanite build for your Minecraft version, a compatible NVIDIA RTX GPU, and a LabPBR resource pack.
-> The default Terrain Light BVH option requires Vulkanite `0.0.8-vulkan.2` or a compatible build. Set Terrain Light BVH to Off for earlier builds.
-
-## Gallery
-
-![Dirt RT outdoor scene](image/README/1784211218150.png)
-
-![Dirt RT interior lighting](image/README/1784211225727.png)
+Dirt RT is a real-time path-tracing shader pack for Minecraft Java Edition. It uses Vulkanite and a GPU with Vulkan hardware ray tracing support.
 
 ![Dirt RT materials and reflections](image/README/1784211234505.png)
 
+[Outdoor lighting](image/README/1784211218150.png) · [Interior lighting](image/README/1784211225727.png)
+
 ## Features
 
-- Multi-bounce real-time path tracing for direct and indirect illumination.
-- GGX microfacet reflection, energy-preserving rough diffuse shading, transmission, volumetric absorption, and emissive materials.
-- MaxEnt directional light moments for compact radiance reconstruction and guided sampling.
-- Diffuse and specular moment denoising with separate geometry, 4×4 light-response probes, and six spatial stages.
-- Sparse radiance cache with temporal RIS and path-guiding integration.
-- Screen-space reconstruction for stable reflection and refraction history.
-- LabPBR materials, parallax occlusion mapping, wet surfaces, automatic exposure, bloom, and display tone mapping.
-- Built-in diagnostic views for lighting, history, variance, geometry, and cache state.
+- Multi-bounce illumination from the sun, sky, and emissive terrain.
+- Glossy reflections, water and glass refraction, and volumetric fog.
+- LabPBR materials with parallax occlusion mapping on terrain and entity texture support in the 26.3 build.
+- Separate diffuse and specular denoising with fast response to lighting changes.
 
-## Installation
+## Download and install
 
-1. Install Minecraft 26.2 with Fabric Loader 0.19.3.
-2. Install a compatible Vulkanite build. For Minecraft 26.2, use [Vulkanite modified 26.2-v0.0.6-lut](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut) with Terrain Light BVH set to Off.
-3. Copy the `Dirt RT` directory into Minecraft's `shaderpacks` directory.
-4. Enable Dirt RT in the shader-pack menu.
-5. Use a resource pack containing LabPBR material data.
+| Minecraft | Shader pack | Vulkanite |
+| --- | --- | --- |
+| 26.2 | [Published build on Modrinth](https://modrinth.com/shader/dirt-rt/versions) | [26.2-v0.0.6-lut release](https://github.com/sjrsjz/vulkanite-modified/releases/tag/26.2-v0.0.6-lut) |
+| 26.3 | [Development branch ZIP](https://github.com/sjrsjz/Dirt-RT/archive/refs/heads/radiance-cache-dev.zip) | [26.3 setup and build instructions](https://github.com/sjrsjz/vulkanite-modified/tree/26.3-vulkan#runtime) |
 
-Shader options are available in game. General defaults live in [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl). See the moment denoiser's [usage guide](shaders/denoiser/README.md) for tuning and diagnostics.
+1. Install Fabric Loader, Fabric API, Iris, Sodium, and Vulkanite for your Minecraft version. For 26.3, use Java 25 with Fabric Loader 0.20.1 or later and launch with `--graphicsBackend vulkan`.
+2. Place the Modrinth ZIP or the extracted development pack in `shaderpacks`. The extracted pack should contain `shaders/` directly inside its folder.
+3. Select Dirt RT in Iris's shader pack menu.
 
-## Rendering architecture
+Use a LabPBR resource pack for textured normals, roughness, metals, and emission. Dirt RT uses default material values for missing maps.
 
-```text
-Raster G-buffer
-      │
-      ▼
-Primary visibility ──► diffuse / specular / transmission paths
-      │                              │
-      ├────────► sparse radiance cache and path guiding
-      │                              │
-      ▼                              ▼
-History reprojection ──► fast light response ──► temporal and spatial moment filtering
-      │
-      ▼
-Lighting composition ──► bloom ──► exposure and tone mapping
-```
+## Shader settings
 
-| System | Main source locations |
-| --- | --- |
-| Ray-tracing entry points and scheduling | [`shaders/ray0.rgen`](shaders/ray0.rgen)–[`ray5.rgen`](shaders/ray5.rgen), [`shaders/lib/rt/raytrace_rgen.glsl`](shaders/lib/rt/raytrace_rgen.glsl) |
-| Path integration and bounce policy | [`shaders/lib/rt/raytrace/path_trace.glsl`](shaders/lib/rt/raytrace/path_trace.glsl), [`bounces.glsl`](shaders/lib/rt/raytrace/bounces.glsl) |
-| BSDF, lobe selection, and refraction | [`bsdf.glsl`](shaders/lib/rt/raytrace/bsdf.glsl), [`lobe_selection.glsl`](shaders/lib/rt/raytrace/lobe_selection.glsl), [`refraction.glsl`](shaders/lib/rt/raytrace/refraction.glsl) |
-| GGX, Fresnel, and material models | [`shaders/lib/pbr/`](shaders/lib/pbr/), [`shaders/lib/lighting/eon.glsl`](shaders/lib/lighting/eon.glsl) |
-| Path guiding | [`shaders/lib/rt/raytrace/guiding.glsl`](shaders/lib/rt/raytrace/guiding.glsl) |
-| MaxEnt light representation | [`shaders/lib/lighting/maxent.glsl`](shaders/lib/lighting/maxent.glsl), [`maxent_encode.glsl`](shaders/lib/lighting/maxent_encode.glsl) |
-| Specular directional reconstruction | [`shaders/lib/lighting/specular_maxent.glsl`](shaders/lib/lighting/specular_maxent.glsl), [`shaders/lib/lighting/specular_cdf/`](shaders/lib/lighting/specular_cdf/) |
-| Moment denoiser | [Source](shaders/denoiser/), [mathematical architecture](shaders/denoiser/ARCHITECTURE.md), [usage](shaders/denoiser/README.md) |
-| Sparse radiance cache | [`shaders/lib/buffers/radiance_cache/`](shaders/lib/buffers/radiance_cache/), [`shaders/post/temporal_radiance_cache.glsl`](shaders/post/temporal_radiance_cache.glsl) |
-| Buffer layouts and GPU data interfaces | [`shaders/lib/buffers/`](shaders/lib/buffers/), [`shaders/lib/rt/payload_pack.glsl`](shaders/lib/rt/payload_pack.glsl) |
-| Lighting composition and refraction resolve | [`shaders/post/composite_lighting.glsl`](shaders/post/composite_lighting.glsl), [`resolve_refraction.glsl`](shaders/post/resolve_refraction.glsl) |
-| Bloom, exposure, and tone mapping | [`shaders/lib/post_processing/`](shaders/lib/post_processing/), [`shaders/post/auto_exposure.glsl`](shaders/post/auto_exposure.glsl) |
-| Shader settings and resource bindings | [`shaders/lib/settings.glsl`](shaders/lib/settings.glsl), [`shaders/shaders.properties`](shaders/shaders.properties) |
+In the 26.3 development build, **Moment Denoiser** controls reflection detail and light response. **Specular Direction Rejection** defaults to `4.0`. Terrain light sampling is under **Ray Tracing**, and **Entity LabPBR** is under **Material**. [Denoiser settings](shaders/denoiser/README.md)
+
+The development build enables **Terrain Light BVH** and **Entity LabPBR** by default. They require Vulkanite `0.0.8-vulkan.2` and `0.0.8-vulkan.3` respectively, or compatible builds. Turn off the corresponding option on earlier builds.
+
+## Documentation
+
+[Rendering pipeline](doc/shader_architecture.md) · [Denoiser design](shaders/denoiser/ARCHITECTURE.md) · [Light sampling and path guiding](doc/denoised_path_guiding.md)
 
 ## License
 
