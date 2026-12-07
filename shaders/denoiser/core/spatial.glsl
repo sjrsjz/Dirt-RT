@@ -7,13 +7,12 @@
 #endif
 
 vec2 momentSpatialPopulation(MomentState s);
+const float momentSpatialInverseQEpsilon = 1e-8;
 
 struct MomentSpatialGuide {
     vec3 plane;
     ivec2 representative;
-#if !MOMENT_PROBE
     float tapVarianceScale;
-#endif
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     vec3 axis;
     float roughness;
@@ -41,25 +40,23 @@ float momentSpatialLightDistance(MomentState center, vec2 centerPopulation,
     // Compute normalized residuals in FP16 and accumulate moments in FP32.
     f16vec4 h = f16vec4(residual);
     float16_t d2 = h.w * h.w;
-#if MOMENT_PROBE
-    d2 = h.x * h.x + d2;
-    d2 = h.y * h.y + d2;
-    d2 = h.z * h.z + d2;
-    float distance = min(sqrt(float(d2)), 80.0);
-#else
-    // Match the trained exp(-x^2) gate, with x = min(sqrt(d2), 80).
     d2 = float16_t(fma(h.x, h.x, d2));
     d2 = float16_t(fma(h.y, h.y, d2));
     d2 = float16_t(fma(h.z, h.z, d2));
-    float distance = min(float(d2), 6400.0);
-#endif
-    return distance;
+    return min(float(d2), 6400.0);
+}
+
+float momentSpatialConfidence(float centerQ, float tapQ) {
+    // A shared receiver scale cancels on normalization and keeps the center weight at its original scale.
+    return (centerQ * centerQ + momentSpatialInverseQEpsilon)
+        / (tapQ * tapQ + momentSpatialInverseQEpsilon);
 }
 
 float momentAccumulateSpatialTap(inout MomentSpatialSum sum, MomentState s,
-        float distance, float mass, float factor) {
+        float distance, float mass, float factor, float confidence) {
     float w = mass * exp(-distance);
     if (w >= 6.103515625e-5) w = float(float16_t(w));
+    w *= confidence;
     sum.mean += w * s.mean;
     sum.chroma += w * s.chroma;
     sum.second += w * (s.rms * s.rms);
@@ -98,14 +95,16 @@ vec2 momentSpatialTap(inout MomentProbePairSum sum, MomentProbePair center,
     float geometry = momentPlaneDistance(guide.plane, guide.representative,
         sampleGuide.representative, sampleGuide.depth);
     float currentDistance = momentSpatialLightDistance(center.current, centerPopulation[0],
-        samplePair.current, gate, 1.0);
+        samplePair.current, gate, guide.tapVarianceScale);
     float historyDistance = momentSpatialLightDistance(center.history, centerPopulation[1],
-        samplePair.history, gate, 1.0);
+        samplePair.history, gate, guide.tapVarianceScale);
+    float currentConfidence = centerTap ? 1.0 : momentSpatialConfidence(center.current.q, samplePair.current.q);
+    float historyConfidence = centerTap ? 1.0 : momentSpatialConfidence(center.history.q, samplePair.history.q);
     vec2 weightedQ;
     weightedQ.x = momentAccumulateSpatialTap(sum.current, samplePair.current,
-        currentDistance + geometry, mass, factor);
+        currentDistance + geometry, mass, factor, currentConfidence);
     weightedQ.y = momentAccumulateSpatialTap(sum.history, samplePair.history,
-        historyDistance + geometry, mass, factor);
+        historyDistance + geometry, mass, factor, historyConfidence);
     return weightedQ;
 }
 
@@ -134,12 +133,7 @@ float momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
     MomentState s = momentRead(momentLoadSignal(t));
     if (s.q <= 0.0) return 0.0;
 
-#if MOMENT_PROBE
-    const float tapVarianceScale = 1.0;
-#else
-    float tapVarianceScale = g.tapVarianceScale;
-#endif
-    float distance = momentSpatialLightDistance(center, centerPopulation, s, gate, tapVarianceScale);
+    float distance = momentSpatialLightDistance(center, centerPopulation, s, gate, g.tapVarianceScale);
     distance += momentPlaneDistance(g.plane, g.representative, representative, depth);
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     if (!centerTap) {
@@ -147,7 +141,8 @@ float momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
         distance += MOMENT_ROUGHNESS_GATE * abs(g.roughness - momentRoughness(words.z));
     }
 #endif
-    return momentAccumulateSpatialTap(sum, s, distance, mass, factor);
+    float confidence = centerTap ? 1.0 : momentSpatialConfidence(center.q, s.q);
+    return momentAccumulateSpatialTap(sum, s, distance, mass, factor, confidence);
 }
 
 #if MOMENT_PROBE
@@ -199,16 +194,6 @@ vec2 momentSpatialPopulation(MomentState s) {
     return momentGatePopulation(s, momentSpatialPrior);
 }
 
-#if !MOMENT_PROBE
-float momentSpatialTapVarianceScale(float q) {
-    float countRatio = momentSpatialVarianceFit.x * (q * q);
-    float ratio2 = countRatio * countRatio;
-    float confidence = 1.0 / (1.0 + ratio2 * ratio2);
-    float logit = fma(momentSpatialVarianceFit.z, confidence, momentSpatialVarianceFit.y);
-    return 2.0 / (1.0 + exp(-logit));
-}
-#endif
-
 MomentState momentFinishSpatial(MomentSpatialSum sum, MomentState center) {
     if (sum.mass <= 1e-15) return center;
     float inverse = 1.0 / sum.mass;
@@ -225,10 +210,11 @@ MomentProbePair momentSpatialFilter(ivec2 p, ivec2 size, uvec4 words) {
     MomentProbePair center = momentLoadProbePair(p, size);
     if (center.current.q <= 0.0 || center.history.q <= 0.0) return emptyPair;
 
-    MomentSpatialGuide guide = MomentSpatialGuide(momentSpatialPlane(c, p, size), c.representative);
+    MomentSpatialGuide guide = MomentSpatialGuide(momentSpatialPlane(c, p, size), c.representative,
+        momentSpatialTapVarianceScale);
     MomentSpatialSum zero = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
     MomentProbePairSum sum = MomentProbePairSum(zero, zero);
-    mat2 centerPopulation = mat2(momentSpatialPopulation(center.current),
+    mat2 centerPopulation = momentSpatialCenterVarianceScale * mat2(momentSpatialPopulation(center.current),
         momentSpatialPopulation(center.history));
     momentFilterTaps(sum, center, centerPopulation, guide, p, size);
     return MomentProbePair(momentFinishSpatial(sum.current, center.current),
@@ -249,9 +235,7 @@ uvec4 momentSpatialFilter(ivec2 p, ivec2 size) {
     MomentSpatialGuide guide;
     guide.plane = momentSpatialPlane(c, p, size);
     guide.representative = c.representative;
-#if !MOMENT_PROBE
-    guide.tapVarianceScale = momentSpatialTapVarianceScale(center.q);
-#endif
+    guide.tapVarianceScale = momentSpatialTapVarianceScale;
 #if MOMENT_SPECULAR && !MOMENT_PROBE
     guide.axis = decodeNormalU(words.y);
     guide.roughness = momentRoughness(words.z);
@@ -260,10 +244,7 @@ uvec4 momentSpatialFilter(ivec2 p, ivec2 size) {
         momentSpecularFootprintSharpness(p, size, guide.roughness, scatter, momentSpatialKernelVariance);
 #endif
     MomentSpatialSum sum = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
-    vec2 centerPopulation = momentSpatialPopulation(center);
-#if !MOMENT_PROBE
-    centerPopulation *= 2.0 - guide.tapVarianceScale;
-#endif
+    vec2 centerPopulation = momentSpatialCenterVarianceScale * momentSpatialPopulation(center);
     momentFilterTaps(sum, center, centerPopulation, guide, p, size);
     return momentPack(momentFinishSpatial(sum, center));
 }

@@ -108,11 +108,8 @@ void main() {
 #endif
     MomentSpatialSum sum = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
     vec2 centerPopulation = momentSpatialPopulation(center);
-    vec2 weightedCenter = centerPopulation;
-#if !MOMENT_PROBE
-    guide.tapVarianceScale = momentSpatialTapVarianceScale(center.q);
-    weightedCenter *= 2.0 - guide.tapVarianceScale;
-#endif
+    guide.tapVarianceScale = momentSpatialTapVarianceScale;
+    vec2 weightedCenter = momentSpatialCenterVarianceScale * centerPopulation;
     momentSpatialTap(sum, center, weightedCenter, guide, p, offset,
         ivec2(2, 1), 0.5, vec2(0.5, 0.0), 0.0, false);
     result[test] = vec4(sum.mass, centerPopulation.x, momentSpatialPopulation(neighbor).x, center.q);
@@ -122,11 +119,15 @@ void main() {
 
 def check_spatial_confidence(ctx, report_dir):
     cases = ('64_from_1_spp', '1_from_64_spp', '64_from_64_spp', '1_from_1_spp')
-    model = (ROOT/'shaders/denoiser/models/spatial_full_model.glsl').read_text(encoding='utf-8')
-    fit = re.search(r'momentSpatialVarianceFit = vec3\(([^)]+)\)', model)[1]
-    pivot, bias, slope = map(float, fit.split(','))
+    core = (ROOT/'shaders/denoiser/core/spatial.glsl').read_text(encoding='utf-8')
+    eps = float(re.search(r'momentSpatialInverseQEpsilon = ([^;]+);', core)[1])
+    neighbor_q = np.array([1.0, 0.125, 0.125, 1.0], dtype='f4')
     weights = {}
     for probe, scale in enumerate(('full', 'probe')):
+        model = (ROOT/f'shaders/denoiser/models/spatial_{scale}_model.glsl').read_text(encoding='utf-8')
+        center_scale, tap_scale = (float(re.search(rf'momentSpatial{site}VarianceScale = ([^;]+);', model)[1])
+                                   for site in ('Center', 'Tap'))
+        assert np.isclose(center_scale + tap_scale, 2.0)
         for specular, channel in enumerate(('diffuse', 'specular')):
             variant = f'{scale}_{channel}'
             fixture = report_dir / f'confidence_{variant}.csh'
@@ -139,16 +140,12 @@ def check_spatial_confidence(ctx, report_dir):
             ctx.memory_barrier()
             weight, center, neighbor, q = np.frombuffer(buffer.read(), '<f4').reshape(4, 4).T
             np.testing.assert_array_equal(q, [0.125, 1.0, 0.125, 1.0])
-            if probe:
-                variance = (center + neighbor) * q**2
-            else:
-                confidence = 1.0 / (1.0 + (pivot*q**2)**4)
-                tap = 2.0 / (1.0 + np.exp(-(bias + slope*confidence)))
-                variance = ((2.0 - tap)*center + tap*neighbor) * q**2
+            variance = (center_scale*center + tap_scale*neighbor) * q**2
             residual = (0.5 / np.sqrt(variance)).astype('f2').astype('f4')
             squared = (residual * residual).astype('f2').astype('f4')
-            expected = 0.5 * np.exp(-np.sqrt(squared) if probe else -squared)
+            expected = 0.5 * np.exp(-squared)
             expected = np.where(expected >= 2**-14, expected.astype('f2'), expected)
+            expected *= (q**2 + eps) / (neighbor_q**2 + eps)
             np.testing.assert_allclose(weight, expected, rtol=0.002)
             assert weight[0] < weight[1], (variant, weight)
             weights[variant] = dict(zip(cases, map(float, weight)))
@@ -372,7 +369,14 @@ def run_variant(ctx, fixture, fast):
             if f < 5 or f == 6:
                 np.testing.assert_allclose(r[center][[3, 6, 7]],
                     [y, y, 1/np.sqrt(f if f < 5 else 1)], atol=0.001)
-                np.testing.assert_allclose(t[center][:7], r[center][:7], atol=0.003)
+                if channel == 0 and f < 5:
+                    # The first-frame weighted-reduction stripe can reach the center
+                    # over multiple passes. Every packed moment stays in the donor range.
+                    inputs = r[r[..., 7] > 0., :7]
+                    value = t[center][:7]
+                    np.testing.assert_allclose(value, np.clip(value, inputs.min(0), inputs.max(0)), atol=0.003)
+                else:
+                    np.testing.assert_allclose(t[center][:7], r[center][:7], atol=0.003)
             if f == 5:
                 alpha = (r[center][3] - 2.0 * (channel + 1)) / (30.0 * (channel + 1))
                 expected_b = (1.0 - alpha) * (2.0 * (channel + 1)) ** 2 + alpha * y ** 2

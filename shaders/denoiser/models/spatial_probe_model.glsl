@@ -1,6 +1,24 @@
 // Trained on the geometry-weighted 4x4 probe input. Offsets are in probe texels.
-// Model SHA-256: 01a787eb67e29c3ed9341247bb0d8ecf64d9eb4f84e07a7b84f801b9dadc6c69
-const float momentSpatialPrior = 0.808021486;
+// Model SHA-256: 6fb286ef414fb1cd66f5308f4558366bcf4205185af96f5c39681b5069b931fa
+// Spatial light weight: exp(-x^2)
+const float momentSpatialPrior = 0.678136468;
+
+#if MOMENT_LEVEL == 1
+const float momentSpatialCenterVarianceScale = 1.65752512;
+const float momentSpatialTapVarianceScale = 0.342474878;
+#elif MOMENT_LEVEL == 2
+const float momentSpatialCenterVarianceScale = 1.61330006;
+const float momentSpatialTapVarianceScale = 0.386699945;
+#elif MOMENT_LEVEL == 4
+const float momentSpatialCenterVarianceScale = 0.977298617;
+const float momentSpatialTapVarianceScale = 1.02270138;
+#elif MOMENT_LEVEL == 5
+const float momentSpatialCenterVarianceScale = 1.37188047;
+const float momentSpatialTapVarianceScale = 0.628119528;
+#elif MOMENT_LEVEL == 6
+const float momentSpatialCenterVarianceScale = 1.35089004;
+const float momentSpatialTapVarianceScale = 0.64910996;
+#endif
 
 #ifdef MOMENT_PAIRED_PROBE
 #define MOMENT_PROBE_SUM MomentProbePairSum
@@ -17,96 +35,96 @@ const float momentSpatialPrior = 0.808021486;
 void momentFilterTaps(inout MOMENT_PROBE_SUM sum, MOMENT_PROBE_CENTER center,
         MOMENT_PROBE_POPULATION centerPopulation, MomentSpatialGuide guide, ivec2 p, ivec2 size) {
 #if MOMENT_LEVEL == 1
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.387370527, vec2(0.0), 1.0, true);
-    const ivec2 o1 = ivec2(1, 0);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.119942091, vec2(0.155519128, 0.12156067), 0.149366826, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.119942091, vec2(0.155519128, 0.12156067), 0.149366826, false);
-    const ivec2 o2 = ivec2(0, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.119638637, vec2(0.169218823, 0.125090778), 0.146902934, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.119638637, vec2(0.169218823, 0.125090778), 0.146902934, false);
-    const ivec2 o3 = ivec2(1, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.0322190002, vec2(0.0640805662, 0.0547378175), 0.101167485, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.0322190002, vec2(0.0640805662, 0.0547378175), 0.101167485, false);
-    const ivec2 o4 = ivec2(-1, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.0345149934, vec2(0.0638503283, 0.0559960864), 0.100359604, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.0345149934, vec2(0.0638503283, 0.0559960864), 0.100359604, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.204490572, vec2(0.0), 0.0299973022, true);
+    const ivec2 o1 = ivec2(0, 1);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.123540178, vec2(0.171567515, 0.806175768), 0.589294791, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.123540178, vec2(0.171567515, 0.806175768), 0.589294791, false);
+    const ivec2 o2 = ivec2(1, 0);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.235697031, vec2(0.173375502, 0.509860396), 0.315646559, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.235697031, vec2(0.173375502, 0.509860396), 0.315646559, false);
+    const ivec2 o3 = ivec2(1, -1);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.0210768208, vec2(0.155179918, 0.0389377065), 0.397987425, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.0210768208, vec2(0.155179918, 0.0389377065), 0.397987425, false);
+    const ivec2 o4 = ivec2(0, -2);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.0174407233, vec2(0.0117704123, 0.0753914043), 0.463581145, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.0174407233, vec2(0.0117704123, 0.0753914043), 0.463581145, false);
 #elif MOMENT_LEVEL == 2
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.423237592, vec2(0.0), 1.0, true);
-    const ivec2 o1 = ivec2(1, 0);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.103104696, vec2(0.0497668572, 0.0458069518), 0.108037867, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.103104696, vec2(0.0497668572, 0.0458069518), 0.108037867, false);
-    const ivec2 o2 = ivec2(0, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.100608945, vec2(0.0526420474, 0.047565531), 0.0828907117, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.100608945, vec2(0.0526420474, 0.047565531), 0.0828907117, false);
-    const ivec2 o3 = ivec2(1, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.0361333042, vec2(0.0390344299, 0.0357595608), 0.103416756, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.0361333042, vec2(0.0390344299, 0.0357595608), 0.103416756, false);
-    const ivec2 o4 = ivec2(-1, 1);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.048534248, vec2(0.0365634896, 0.0336491503), 0.0984940454, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.048534248, vec2(0.0365634896, 0.0336491503), 0.0984940454, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.190360606, vec2(0.0), 0.814806342, true);
+    const ivec2 o1 = ivec2(0, 1);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.370438576, vec2(0.325587124, 0.696233749), 0.578240335, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.370438576, vec2(0.325587124, 0.696233749), 0.578240335, false);
+    const ivec2 o2 = ivec2(0, -2);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.0159764532, vec2(0.263991505, 0.260055542), 0.553166151, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.0159764532, vec2(0.263991505, 0.260055542), 0.553166151, false);
+    const ivec2 o3 = ivec2(-1, 1);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.0067815748, vec2(0.271217436, 0.0678714067), 0.305148005, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.0067815748, vec2(0.271217436, 0.0678714067), 0.305148005, false);
+    const ivec2 o4 = ivec2(1, 1);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.0116230827, vec2(0.0898922384, 0.328182012), 0.49611485, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.0116230827, vec2(0.0898922384, 0.328182012), 0.49611485, false);
 #elif MOMENT_LEVEL == 4
     uint code = texelFetch(momentFilterTable, p & 255, 0).x;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.00791276619, vec2(0.0), 1.0, true);
-    const vec2 v1 = vec2(0.728588462, -0.204328239);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.199952558, vec2(0.0), 0.114263289, true);
+    const vec2 v1 = vec2(2.38157606, -1.53851509);
     ivec2 o1 = ivec2(roundEven(vec2(cs * v1.x - sn * v1.y, sn * v1.x + cs * v1.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.0601935908, vec2(1.72167492, 1.37601554), 0.139235079, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.0601935908, vec2(1.72167492, 1.37601554), 0.139235079, false);
-    const vec2 v2 = vec2(-0.503749669, 1.80255151);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.0879462734, vec2(0.0953216404, 0.205175906), 0.00127196638, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.0879462734, vec2(0.0953216404, 0.205175906), 0.00127196638, false);
+    const vec2 v2 = vec2(1.74081695, -3.75340366);
     ivec2 o2 = ivec2(roundEven(vec2(cs * v2.x - sn * v2.y, sn * v2.x + cs * v2.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.132503197, vec2(0.698773086, 0.558325887), 0.170913756, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.132503197, vec2(0.698773086, 0.558325887), 0.170913756, false);
-    const vec2 v3 = vec2(-1.30099142, -2.09891224);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.0382807627, vec2(0.0735228956, 0.363167793), 0.524909735, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.0382807627, vec2(0.0735228956, 0.363167793), 0.524909735, false);
+    const vec2 v3 = vec2(3.32091117, -2.49523115);
     ivec2 o3 = ivec2(roundEven(vec2(cs * v3.x - sn * v3.y, sn * v3.x + cs * v3.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.155142605, vec2(0.707026184, 0.568333268), 0.181528479, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.155142605, vec2(0.707026184, 0.568333268), 0.181528479, false);
-    const vec2 v4 = vec2(2.81442189, -1.37414551);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.0392215624, vec2(0.259276092, 0.227246433), 0.119184986, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.0392215624, vec2(0.259276092, 0.227246433), 0.119184986, false);
+    const vec2 v4 = vec2(-0.982617915, -2.01549721);
     ivec2 o4 = ivec2(roundEven(vec2(cs * v4.x - sn * v4.y, sn * v4.x + cs * v4.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.148204222, vec2(0.55047673, 0.459840178), 0.200993031, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.148204222, vec2(0.55047673, 0.459840178), 0.200993031, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.234575123, vec2(0.37637037, 0.189821154), 0.25261271, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.234575123, vec2(0.37637037, 0.189821154), 0.25261271, false);
 #elif MOMENT_LEVEL == 5
     uint code = texelFetch(momentFilterTable, p & 255, 0).y;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.0182915963, vec2(0.0), 1.0, true);
-    const vec2 v1 = vec2(1.56621194, 0.192070276);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.0461917669, vec2(0.0), 0.535552859, true);
+    const vec2 v1 = vec2(-7.41787338, 1.38260901);
     ivec2 o1 = ivec2(roundEven(vec2(cs * v1.x - sn * v1.y, sn * v1.x + cs * v1.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.0912478492, vec2(0.289311707, 0.266437173), 0.55136776, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.0912478492, vec2(0.289311707, 0.266437173), 0.55136776, false);
-    const vec2 v2 = vec2(-0.621382594, 3.5569582);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.056867037, vec2(0.597038388, 0.176966682), 0.0342957638, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.056867037, vec2(0.597038388, 0.176966682), 0.0342957638, false);
+    const vec2 v2 = vec2(3.62232113, -3.32938719);
     ivec2 o2 = ivec2(roundEven(vec2(cs * v2.x - sn * v2.y, sn * v2.x + cs * v2.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.124108046, vec2(0.273605913, 0.236957118), 0.535358369, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.124108046, vec2(0.273605913, 0.236957118), 0.535358369, false);
-    const vec2 v3 = vec2(-3.2207768, -4.64342737);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.1210014, vec2(0.315172404, 0.676755488), 0.722110748, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.1210014, vec2(0.315172404, 0.676755488), 0.722110748, false);
+    const vec2 v3 = vec2(-2.35491991, 1.80645192);
     ivec2 o3 = ivec2(roundEven(vec2(cs * v3.x - sn * v3.y, sn * v3.x + cs * v3.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.1517248, vec2(0.315915287, 0.275467068), 0.484691888, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.1517248, vec2(0.315915287, 0.275467068), 0.484691888, false);
-    const vec2 v4 = vec2(5.16401768, -2.27265263);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.209153846, vec2(0.361113608, 0.800932109), 0.414047688, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.209153846, vec2(0.361113608, 0.800932109), 0.414047688, false);
+    const vec2 v4 = vec2(-5.90569258, 1.05578482);
     ivec2 o4 = ivec2(roundEven(vec2(cs * v4.x - sn * v4.y, sn * v4.x + cs * v4.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.1237735, vec2(0.26084736, 0.217668176), 0.464102745, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.1237735, vec2(0.26084736, 0.217668176), 0.464102745, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.0898818001, vec2(0.448057026, 0.511095822), 0.491079241, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.0898818001, vec2(0.448057026, 0.511095822), 0.491079241, false);
 #elif MOMENT_LEVEL == 6
     uint code = texelFetch(momentFilterTable, p & 255, 0).z;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.0265062321, vec2(0.0), 1.0, true);
-    const vec2 v1 = vec2(4.59828043, 0.21125634);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, ivec2(0), size, 0.0475872234, vec2(0.0), 0.326233506, true);
+    const vec2 v1 = vec2(5.55226421, 9.35813808);
     ivec2 o1 = ivec2(roundEven(vec2(cs * v1.x - sn * v1.y, sn * v1.x + cs * v1.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.0912269652, vec2(0.324415743, 0.301668793), 0.434864163, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.0912269652, vec2(0.324415743, 0.301668793), 0.434864163, false);
-    const vec2 v2 = vec2(-2.33712888, 8.47705364);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o1, size, 0.0920892954, vec2(0.18147783, 0.657298446), 0.000555901555, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o1, size, 0.0920892954, vec2(0.18147783, 0.657298446), 0.000555901555, false);
+    const vec2 v2 = vec2(11.4952393, 0.486763656);
     ivec2 o2 = ivec2(roundEven(vec2(cs * v2.x - sn * v2.y, sn * v2.x + cs * v2.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.13272728, vec2(0.381180078, 0.390246004), 0.414277822, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.13272728, vec2(0.381180078, 0.390246004), 0.414277822, false);
-    const vec2 v3 = vec2(-6.68302298, -10.4751816);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o2, size, 0.198331043, vec2(0.232309639, 0.729313314), 0.00119167939, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o2, size, 0.198331043, vec2(0.232309639, 0.729313314), 0.00119167939, false);
+    const vec2 v3 = vec2(-0.989377916, 0.349188477);
     ivec2 o3 = ivec2(roundEven(vec2(cs * v3.x - sn * v3.y, sn * v3.x + cs * v3.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.141584113, vec2(0.378086329, 0.345059335), 0.404755741, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.141584113, vec2(0.378086329, 0.345059335), 0.404755741, false);
-    const vec2 v4 = vec2(10.6710968, -4.15384865);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o3, size, 0.121944353, vec2(0.790330172, 0.49491626), 0.0085246861, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o3, size, 0.121944353, vec2(0.790330172, 0.49491626), 0.0085246861, false);
+    const vec2 v4 = vec2(1.83740246, -2.11012983);
     ivec2 o4 = ivec2(roundEven(vec2(cs * v4.x - sn * v4.y, sn * v4.x + cs * v4.y)));
-    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.121208519, vec2(0.36272347, 0.323439091), 0.386877865, false);
-    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.121208519, vec2(0.36272347, 0.323439091), 0.386877865, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, o4, size, 0.0638416633, vec2(0.327057749, 0.573306918), 0.0611809418, false);
+    momentSpatialTap(sum, center, centerPopulation, guide, p, -o4, size, 0.0638416633, vec2(0.327057749, 0.573306918), 0.0611809418, false);
 #endif
 }
 
