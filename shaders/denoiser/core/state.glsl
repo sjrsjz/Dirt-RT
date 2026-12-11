@@ -51,7 +51,10 @@ vec2 momentGatePopulation(MomentState s, float prior) {
 }
 
 vec2 momentGateVariance(MomentState s) {
-    return (s.q * s.q) * momentGatePopulation(s, 1.8594836);
+    float luminance = momentGatePopulation(s, 1.8594836).x;
+    // Independently packed FP16 moments can overshoot the luminance bound.
+    float angular = max(s.mean.w * s.mean.w - dot(s.mean.xyz, s.mean.xyz), 0.0);
+    return (s.q * s.q) * vec2(luminance, luminance + angular);
 }
 
 // qMass applies only to reconstructed samples with unknown overlap. Temporal

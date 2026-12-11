@@ -13,7 +13,7 @@
 // ===========================================================================
 // N0 raw RT, N1 raw temporal history, N3 reprojected raw then final output.
 // N2/N5 alternate geometry and frame tags. The current plane stages accepted
-// history coverage until the temporal pass writes the new geometry.
+// coverage and the history q increment until temporal writes the new geometry.
 // N4 first opaque surface, including transmissive background substitutions.
 // N6/N7 alternate the final filtered packet. ray1 uses the writable parity
 // for the reprojected final moments until publication replaces it.
@@ -59,17 +59,20 @@ uint diffuseDenoisedWritePlane() {
     return diffuseDenoisedWritePlaneForFrame(uint(frame_id));
 }
 
+// Version the history stamp for shader reloads that retain the buffers.
+const uint diffuseHistoryStampSalt = 0x5b00u;
+
 uint packDiffuseHistoryWeightStamp(float historyWeight) {
     if (!(historyWeight >= 0.0) || isinf(historyWeight)) historyWeight = 0.0;
     uint packedWeight = packHalf2x16(vec2(historyWeight, 0.0)) & 0xffffu;
-    uint stamp = (uint(frame_id) & 0xffffu) ^ 0x5b00u;
+    uint stamp = (uint(frame_id) & 0xffffu) ^ diffuseHistoryStampSalt;
     return packedWeight | (stamp << 16u);
 }
 
 bool unpackDiffusePreviousHistoryWeightForFrame(uint packed_,
         uint currentFrameId, out float historyWeight) {
     historyWeight = unpackHalf2x16(packed_).x;
-    uint expectedStamp = ((currentFrameId - 1u) & 0xffffu) ^ 0x5b00u;
+    uint expectedStamp = ((currentFrameId - 1u) & 0xffffu) ^ diffuseHistoryStampSalt;
     return (packed_ >> 16u) == expectedStamp && historyWeight > 0.0
         && !isnan(historyWeight) && !isinf(historyWeight);
 }
@@ -89,23 +92,29 @@ uvec4 readDiffuseDenoisedPreviousRawForFrame(uvec2 xy,
 }
 
 void writeDiffuseDenoisedReprojectionForFrame(uvec2 xy, uint frame,
-        MomentState signal, float coverage) {
+        MomentState signal, float coverage, float qIncrease) {
     diffuseBuffer.data[addr(diffuseDenoisedWritePlaneForFrame(frame), xy)] =
         momentPack(signal);
     diffuseBuffer.data[addr(diffuseHistoryGeometryWritePlaneForFrame(frame), xy)] =
-        uvec4(0xffffffffu, frame, 0u, floatBitsToUint(clamp(coverage, 0.0, 1.0)));
+        uvec4(0xffffffffu, frame, floatBitsToUint(qIncrease),
+            floatBitsToUint(clamp(coverage, 0.0, 1.0)));
 }
 
 void writeDiffuseDenoisedReprojectionInvalidForFrame(uvec2 xy, uint frame) {
-    writeDiffuseDenoisedReprojectionForFrame(xy, frame, momentEmpty(), 0.0);
+    writeDiffuseDenoisedReprojectionForFrame(xy, frame, momentEmpty(), 0.0, 0.0);
+}
+
+vec2 readDiffuseReprojectionMetadata(uvec2 xy, uint frame) {
+    uvec4 prepared = diffuseBuffer.data[
+        addr(diffuseHistoryGeometryWritePlaneForFrame(frame), xy)];
+    vec2 metadata = uintBitsToFloat(prepared.wz);
+    float coverage = metadata.x;
+    return prepared.x == 0xffffffffu && prepared.y == frame
+        && coverage > 0.0 && coverage <= 1.0 ? metadata : vec2(0.0);
 }
 
 float readDiffuseReprojectionCoverage(uvec2 xy, uint frame) {
-    uvec4 prepared = diffuseBuffer.data[
-        addr(diffuseHistoryGeometryWritePlaneForFrame(frame), xy)];
-    float coverage = uintBitsToFloat(prepared.w);
-    return prepared.x == 0xffffffffu && prepared.y == frame
-        && coverage > 0.0 && coverage <= 1.0 ? coverage : 0.0;
+    return readDiffuseReprojectionMetadata(xy, frame).x;
 }
 
 bool readDiffuseDenoisedReprojectionForFrame(uvec2 xy, uint frame,

@@ -28,7 +28,8 @@ void main() {
 #if MOMENT_SPECULAR
     reflectBuffer.data[addr(SPEC_N_HISTMETA, p)] = words;
     MaxEntGeometry geometry = maxentLoadGeometry(p);
-    float hit = uintBitsToFloat(reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)].y);
+    uint hitAndConfidence = reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)].y;
+    float hit = unpackHalf2x16(hitAndConfidence).x;
     vec3 ray = maxentSafeNormalize(geometry.position, vec3(0.0, 0.0, -1.0));
     float virtualDistance = geometry.distance + hit * momentDominantFactor(
         clamp(abs(dot(ray, geometry.normal)), 0.0, 1.0), geometry.roughness);

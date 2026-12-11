@@ -1,15 +1,14 @@
 #include "/denoiser/history/specular_geometry.glsl"
+#include "/denoiser/history/reprojection_confidence.glsl"
 #include "/denoiser/core/state.glsl"
 #include "/denoiser/core/geometry.glsl"
 #include "/lib/pbr/ggx.glsl"
-#ifdef MOMENT_FAST_RESPONSE
+#if defined(MOMENT_FAST_RESPONSE) && MOMENT_SPECULAR_PROBE_MODE != 0
 #include "/denoiser/core/probe.glsl"
+layout(rgba32ui) uniform writeonly uimage2D colorimg5;
 #endif
 
 layout(local_size_x = 16, local_size_y = 16) in;
-#ifdef MOMENT_FAST_RESPONSE
-layout(rgba32ui) uniform writeonly uimage2D colorimg5;
-#endif
 layout(rgba32ui) uniform writeonly uimage2D colorimg6;
 
 struct MomentReflectionHistory {
@@ -19,6 +18,11 @@ struct MomentReflectionHistory {
     float hit;
     float roughness;
     float compatibility;
+};
+
+struct MomentReflectionMapping {
+    vec4 position; // Surface and virtual addresses in history pixels.
+    mat2 weightedQ; // Surface and virtual columns, each with raw and filtered q.
 };
 
 MomentReflectionHistory momentEmptyReflectionHistory() {
@@ -107,15 +111,18 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
             }
         }
         MomentState r = momentRead(reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)]);
+        if (!momentValid(r)) continue;
+#if MOMENT_SPECULAR_PROBE_MODE != 0
         MomentState s = momentRead(reflectBuffer.data[addr(SPEC_N_HISTMETA, xy)]);
-        if (!momentValid(r) || !momentValid(s)) continue;
+        if (!momentValid(s)) continue;
+        momentAdd(filtered, s, w);
+#endif
         float compatibility = 1.0;
 #ifdef MOMENT_FAST_RESPONSE
         if (MOMENT_ROUGHNESS_GATE > 0.0)
             compatibility = exp(-MOMENT_ROUGHNESS_GATE * abs(materialRoughness - tracking.y));
 #endif
         momentAdd(raw, r, w);
-        momentAdd(filtered, s, w);
         hitMass += w * tracking.x;
         roughnessMass += w * tracking.y;
         compatibilityMass += w * compatibility;
@@ -130,7 +137,8 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
 }
 
 MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry center,
-        float hit, uint packedVirtualNormal) {
+        float hit, uint packedVirtualNormal, out MomentReflectionMapping mapping) {
+    mapping = MomentReflectionMapping(vec4(-2.0), mat2(0.0));
     vec3 motion;
     float valid;
     readSurfaceMotion(pixel, motion, valid);
@@ -146,8 +154,14 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
         vec4 previousTarget = environment ? vec4(ray, 0.0) : vec4(virtualPoint, 1.0);
         vec3 virtualNormal = packedVirtualNormal != 0u ? unpackSpecularVirtualNormal(packedVirtualNormal)
             : maxentSafeNormalize(virtualPoint, ray);
-        return momentGatherReflection(maxentProjectPrevious(previousTarget), pixel,
+        vec2 uv = maxentProjectPrevious(previousTarget);
+        MomentReflectionHistory history = momentGatherReflection(uv, pixel,
             center, cameraDelta, hit, true, materialRoughness, virtualPoint, virtualNormal);
+        if (history.coverage > 0.0) {
+            mapping.position.zw = uv * vec2(resolution_global);
+            mapping.weightedQ[1] = vec2(history.raw.q, history.filtered.q);
+        }
+        return history;
     }
 
     float noV = clamp(abs(dot(center.normal, ray)), 0.0, 1.0);
@@ -159,8 +173,8 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
     MomentReflectionHistory virt = momentGatherReflection(virtualUv, pixel,
         center, cameraDelta, hit, true, materialRoughness, vec3(0.0), vec3(0.0));
 
-    // Use Dirt RT's surface and reflected virtual footprints. Camera motion
-    // and hit-distance agreement act on history coverage, not on stored q.
+    // Angular, hit-distance and roughness checks retain their coverage weights.
+    // Sampling density is corrected separately for the two projections.
     float virtualConfidence = 1.0;
 #if MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION
     float gloss = exp2(-200.0 * center.roughness * center.roughness);
@@ -195,31 +209,108 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
     float blend = wv / (ws + wv);
     float coverage = mix(surface.coverage * surfaceConfidence,
         virt.coverage * virtualConfidence, blend);
+    if (surface.coverage > 0.0)
+        mapping.position.xy = surfaceUv * vec2(resolution_global);
+    if (virt.coverage > 0.0)
+        mapping.position.zw = virtualUv * vec2(resolution_global);
+    mapping.weightedQ = mat2((1.0 - blend) * vec2(surface.raw.q, surface.filtered.q),
+        blend * vec2(virt.raw.q, virt.filtered.q));
     return MomentReflectionHistory(momentMix(surface.raw, virt.raw, blend),
         momentMix(surface.filtered, virt.filtered, blend), coverage,
         mix(surface.hit, virt.hit, blend), mix(surface.roughness, virt.roughness, blend),
         mix(surface.compatibility, virt.compatibility, blend));
 }
 
+#if MOMENT_HISTORY_CAP > 1
+shared vec4 reflectionHistoryPositions[gl_WorkGroupSize.y][gl_WorkGroupSize.x];
+shared uvec2 reflectionHistoryGeometry[gl_WorkGroupSize.y][gl_WorkGroupSize.x];
+
+vec2 momentReflectionHistoryPosition(ivec2 p, bool virtualMotion) {
+    vec4 position = reflectionHistoryPositions[p.y][p.x];
+    return virtualMotion ? position.zw : position.xy;
+}
+
+bool momentReflectionHistoryConnected(ivec2 p, uvec2 center, vec2 position,
+        bool virtualMotion) {
+    uvec2 neighbor = reflectionHistoryGeometry[p.y][p.x];
+    // The low bits distinguish the delta and environment virtual maps.
+    uint signatureMask = virtualMotion ? 0xffffffffu : 0xfffffffcu;
+    float z = uintBitsToFloat(neighbor.x), centerZ = uintBitsToFloat(center.x);
+    return all(greaterThanEqual(position, vec2(0.0))) && z > 0.0
+        && ((neighbor.y ^ center.y) & signatureMask) == 0u
+        && abs(z - centerZ) <= max(MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD * centerZ, 1e-3);
+}
+
+float momentReflectionHistoryQScale(ivec2 p, bool virtualMotion) {
+    uvec2 geometry = reflectionHistoryGeometry[p.y][p.x];
+    // Coordinate-based quads also work on devices with different subgroup layouts.
+    ivec2 px = p ^ ivec2(1, 0), py = p ^ ivec2(0, 1), pxy = p ^ ivec2(1, 1);
+    vec2 x = momentReflectionHistoryPosition(px, virtualMotion);
+    vec2 y = momentReflectionHistoryPosition(py, virtualMotion);
+    if (!momentReflectionHistoryConnected(px, geometry, x, virtualMotion)
+        || !momentReflectionHistoryConnected(py, geometry, y, virtualMotion)) return 1.0;
+
+    vec2 center = momentReflectionHistoryPosition(p, virtualMotion);
+    float area = determinant(mat2(x - center, y - center));
+    vec2 xy = momentReflectionHistoryPosition(pxy, virtualMotion);
+    if (momentReflectionHistoryConnected(pxy, geometry, xy, virtualMotion)) {
+        float opposite = determinant(mat2(xy - y, xy - x));
+        if (area * opposite < 0.0) return 1.0;
+        area = 0.5 * (area + opposite);
+    }
+    return momentHistoryQScale(abs(area), vec2(resolution_global));
+}
+#endif
+
 void main() {
     uvec2 p = gl_GlobalInvocationID.xy;
-    if (any(greaterThanEqual(p, resolution_global))) return;
-    MaxEntGeometry geometry = maxentLoadGeometry(p);
-    SpecularMaxEnt noisy;
-    float hitDistance;
-    uint virtualNormal;
-    readReflMaxEntSample(p, noisy, hitDistance, virtualNormal);
-    MomentState raw = geometry.valid ? MomentState(noisy.maxEntY, noisy.CoCg, noisy.maxEntY.w, 1.0)
-        : momentEmpty();
-    MomentReflectionHistory history = geometry.valid
-        ? momentReprojectReflection(p, geometry, hitDistance, virtualNormal) : momentEmptyReflectionHistory();
-
-    imageStore(colorimg6, ivec2(p), momentPack(raw));
-    reflectBuffer.data[addr(SPEC_N_LIGHT, p)] = momentPack(history.raw);
-#ifdef MOMENT_FAST_RESPONSE
-    if (momentMatchedProbeEnabled())
-        imageStore(colorimg5, ivec2(p), momentPack(history.filtered));
+    bool inBounds = all(lessThan(p, resolution_global));
+    MomentReflectionMapping mapping = MomentReflectionMapping(vec4(-2.0), mat2(0.0));
+    vec3 metadata = vec3(0.0);
+#if MOMENT_HISTORY_CAP > 1
+    uvec2 geometryWord = uvec2(0u);
 #endif
-    reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)] =
-        floatBitsToUint(vec4(history.coverage, hitDistance, history.compatibility, 0.0));
+    if (inBounds) {
+        MaxEntGeometry geometry = maxentLoadGeometry(p);
+        SpecularMaxEnt noisy;
+        float hitDistance;
+        uint virtualNormal;
+        readReflMaxEntSample(p, noisy, hitDistance, virtualNormal);
+        MomentState raw = momentEmpty();
+        MomentReflectionHistory history = momentEmptyReflectionHistory();
+        if (geometry.valid) {
+            raw = MomentState(noisy.maxEntY, noisy.CoCg, noisy.maxEntY.w, 1.0);
+            history = momentReprojectReflection(p, geometry, hitDistance, virtualNormal, mapping);
+#if MOMENT_HISTORY_CAP > 1
+            float viewZ = -(mat3(rtModelView) * geometry.position).z;
+            uint signature = (specularHistoryMaterialSignature(geometry.materialID) << 2u)
+                | uint(momentDeltaReflection(geometry.roughness))
+                | (uint(momentEnvironmentHit(hitDistance)) << 1u);
+            geometryWord = uvec2(floatBitsToUint(viewZ), signature);
+#endif
+        }
+        metadata = vec3(history.coverage, hitDistance, history.compatibility);
+        imageStore(colorimg6, ivec2(p), momentPack(raw));
+        reflectBuffer.data[addr(SPEC_N_LIGHT, p)] = momentPack(history.raw);
+#if defined(MOMENT_FAST_RESPONSE) && MOMENT_SPECULAR_PROBE_MODE != 0
+        if (momentMatchedProbeEnabled())
+            imageStore(colorimg5, ivec2(p), momentPack(history.filtered));
+#endif
+    }
+
+    vec2 qIncrease = vec2(0.0);
+#if MOMENT_HISTORY_CAP > 1
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    reflectionHistoryPositions[local.y][local.x] = mapping.position;
+    reflectionHistoryGeometry[local.y][local.x] = geometryWord;
+    barrier();
+    if (mapping.weightedQ[0].x > 0.0)
+        qIncrease += mapping.weightedQ[0] * (momentReflectionHistoryQScale(local, false) - 1.0);
+    if (mapping.weightedQ[1].x > 0.0)
+        qIncrease += mapping.weightedQ[1] * (momentReflectionHistoryQScale(local, true) - 1.0);
+#endif
+    if (!inBounds) return;
+    reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)] = uvec4(floatBitsToUint(metadata.x),
+        packHalf2x16(vec2(metadata.y, qIncrease.y)), floatBitsToUint(metadata.z),
+        floatBitsToUint(qIncrease.x));
 }

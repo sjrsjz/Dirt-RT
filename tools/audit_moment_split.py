@@ -10,7 +10,7 @@ import struct
 import moderngl
 import numpy as np
 
-from audit_post_pipeline import ROOT, compute_group_size, frame_state, gl_source, tiled_indices
+from audit_post_pipeline import ROOT, compute_group_size, frame_state, gl_source, tiled_indices, write_frame_camera
 
 
 FIXTURE = '''#version 430 core
@@ -20,21 +20,24 @@ layout(local_size_x = 8, local_size_y = 8) in;
 uniform float energy;
 uniform float surfaceMotionValid;
 uniform int mirrorImpulse;
+uniform float cameraAdvance;
+uniform int zoomReflection;
 
 void main() {
     uvec2 p = gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(p, resolution_global))) return;
     vec3 ray = reconstructPrimaryRay(p);
     vec3 normal = vec3(0, 0, 1);
-    float r = mirrorImpulse != 0 ? 0.0 : (frame_id == 12 ? 0.5 : 0.25);
+    float r = mirrorImpulse != 0 || zoomReflection >= 2 ? 0.0
+        : (zoomReflection == 1 ? 0.75 : (frame_id == 12 ? 0.5 : 0.25));
     bool sky = all(lessThan(p, uvec2(4))) || all(equal(p, uvec2(5, 4)));
     bool singleDonorBlock = frame_id == 1 && p.x >= 20u && p.x < 24u && p.y < 4u;
     bool diffuseSky = sky || all(equal(p, uvec2(4)))
         || (singleDonorBlock && any(notEqual(p, uvec2(21, 1))));
-    float specularDistance = 2.0 / -ray.z;
+    float specularDistance = (2.0 - cameraAdvance) / -ray.z;
     bool halfWeightTap = frame_id == 1 && p.x == 12u && p.y < 4u;
     float diffuseZ = halfWeightTap ? 3.0 / (1.0 - 0.003 * log(2.0)) : 3.0;
-    float diffuseDistance = diffuseZ / -ray.z;
+    float diffuseDistance = (diffuseZ - cameraAdvance) / -ray.z;
     writePrimaryGeometry(p, normal, r * r, 0, normal, sky ? -1.0 : specularDistance);
     writeSurfaceMotion(p, vec3(0.0), surfaceMotionValid);
     if (diffuseSky) {
@@ -50,7 +53,7 @@ void main() {
         mat3 currentRays = mat3(rtInverseViewProjection[0].xyz,
             rtInverseViewProjection[1].xyz, rtInverseViewProjection[3].xyz);
         prepareDiffuseDenoisedSurfaceReprojection(p, ray * diffuseDistance,
-            normal, vec3(0.0), surfaceMotionValid, uint(frame_id),
+            normal, camPos - prevRaytracingCamPos, surfaceMotionValid, uint(frame_id),
             rtPrevViewProjection, currentRays, vec2(resolution_global));
     }
     float reflectEnergy = sky ? 0.0 : 2.0 * energy;
@@ -61,8 +64,9 @@ void main() {
         writeSurfaceMotion(p, vec3(0.0), 0.0);
     }
     float directionMoment = frame_id == 10 && p.x >= resolution_global.x / 2u ? 0.25 : 0.5;
+    float hit = zoomReflection == 3 ? 65504.0 : (zoomReflection > 0 ? 0.5 / -ray.z : 0.5);
     writeReflMaxEnt(p, SpecularMaxEnt(vec4(0, 0, directionMoment, 1) * reflectEnergy,
-        vec2(0.125, -0.0625) * reflectEnergy), 0.5, 0.0);
+        vec2(0.125, -0.0625) * reflectEnergy), hit, 0.0);
 }
 '''
 
@@ -163,7 +167,7 @@ def probe_response(current, history, matching, strength):
         q2 = state[..., 7] ** 2
         y2 = state[..., 3] ** 2
         population = (1.0-q2)*np.maximum(state[..., 6] ** 2-y2, 0.0) + q2*1.8594836**2*y2
-        directional = np.maximum(population + y2 - np.sum(state[..., :3] ** 2, axis=-1), 0.0)
+        directional = population + np.maximum(y2 - np.sum(state[..., :3] ** 2, axis=-1), 0.0)
         return q2[..., None] * np.stack((population, directional), axis=-1)
 
     difference = current.astype('f8') - history
@@ -175,9 +179,11 @@ def probe_response(current, history, matching, strength):
     return np.where(matching[..., 0] > 0.0, lighting + (1.0-lighting)*(1.0-matching[..., 1]), 0.0)
 
 
-def run_variant(ctx, fixture, fast):
+def run_variant(ctx, fixture, fast, specular_probe_mode=None):
     settings = (ROOT / "shaders/denoiser/settings.glsl").read_text(encoding="utf-8")
     defaults = dict(re.findall(r"^#define (MOMENT_\w+)[ \t]+([0-9.]+) ", settings, re.M))
+    if specular_probe_mode is None:
+        specular_probe_mode = int(defaults["MOMENT_SPECULAR_PROBE_MODE"])
     specular_strength = float(defaults["MOMENT_SPECULAR_LAMBDA"])
     roughness_rejection = float(defaults["MOMENT_ROUGHNESS_GATE"])
     # Both non-tile-aligned and non-4-aligned. Test the real Iris image sizes.
@@ -216,6 +222,8 @@ def run_variant(ctx, fixture, fast):
     def compile_compute(entry):
         source = gl_source(ROOT/'shaders', entry, {
             'MOMENT_HISTORY_CAP': 4,
+            'MOMENT_SPECULAR_PROBE_MODE': specular_probe_mode,
+            'DEBUG_VIEW': 43,
         })
         if not fast:
             source = re.sub(r'^#define MOMENT_FAST_RESPONSE\b.*', '', source, flags=re.M)
@@ -275,11 +283,14 @@ def run_variant(ctx, fixture, fast):
     atlas = 'colortex4'
 
     def filter_reference():
-        # Run each saved seed through the unpaired diffuse filters on the same guide.
+        # Filter the current seed with the diffuse passes. Paired mode also filters history.
         seeds = read_image(atlas, size, 4)[probe_rows, :2*probe_width].copy()
         results = []
         for start in (0, probe_width):
             words = np.ascontiguousarray(seeds[:, start:start+probe_width])
+            if start and specular_probe_mode != 0:
+                results.append(moment_lanes(words))
+                continue
             textures[atlas].write(words.tobytes(), viewport=(0, 0, probe_width, probe_height))
             for n in range(52, 57):
                 dispatch(passes[n])
@@ -291,14 +302,21 @@ def run_variant(ctx, fixture, fast):
     trace = []
     paired_checks = {}
     center = height // 2, width // 2
+    probe_center = center[0] // 4, center[1] // 4
+    center_tile = tuple(slice(4 * p, 4 * p + 4) for p in probe_center)
+    light_step = 0.125
+    light_step_alpha = None
     for f in range(1, 13):
-        energy = 2.0 if f < 5 else (32.0 if f == 5 else 8.0)
+        energy = 2.0 if f < 5 else (2.0 + light_step if f == 5 else 8.0)
         frame.write(struct.pack('<i', f), offset=348)
         seed[0]['energy'].value = energy
         seed[0]['surfaceMotionValid'].value = float(f not in (6, 7, 9, 11))
         seed[0]['mirrorImpulse'].value = int(f in (7, 8))
         dispatch(seed)
         for n, pass_ in passes.items():
+            if n == 72 and specular_probe_mode != 0:
+                preserved = read_image(atlas, size, 4)[probe_rows, probe_width:2*probe_width]
+                np.testing.assert_array_equal(preserved, seed_packets[:, probe_width:])
             dispatch(pass_)
             if n == 50 and f == 1:
                 diffuse_z = np.frombuffer(textures['momentDiffuseDepth'].read(), dtype='f4').reshape(height, width)
@@ -319,14 +337,28 @@ def run_variant(ctx, fixture, fast):
                 matching = moment_lanes(read_image('momentProbeGuide', small, 4)
                     [probe_rows, probe_columns, 1:2])
                 if f in (1, 6, 7, 9, 11):
-                    assert not np.any(seed_packets)
+                    assert not np.any(seed_packets[:, probe_width:])
                     assert not np.any(matching[..., 0])
+                    assert np.any(seed_packets[:, :probe_width]) == (specular_probe_mode != 0)
+                if f == 8:
+                    # The same RawRT impulse was spread by the main spatial filter.
+                    py, px = probe_center
+                    current, history = moment_lanes(seed_packets[py, [px, px + probe_width]])
+                    if specular_probe_mode == 0:
+                        np.testing.assert_array_equal(history[:7], current[:7])
+                        assert history[7] == 1.0
+                    else:
+                        filtered = moment_lanes(read_image('colortex5', size, 4)[center_tile])
+                        np.testing.assert_allclose(history[3], filtered[..., 3].mean(), atol=0.001)
+                        assert history[3] < current[3]
+                    paired_checks['mirror_impulse_probe_y'] = float(history[3])
                 if f == 10:
-                    # Fourteen shared pixels after removing one sky pixel and
-                    # one deliberately bright pixel without valid reprojection.
+                    # One sky pixel and one bright pixel without reprojection.
                     current = moment_lanes(seed_packets[1, 1])
                     history = moment_lanes(seed_packets[1, 1 + probe_width])
-                    np.testing.assert_allclose(current[[3, 6, 7]], [16.0, 16.0, 1/np.sqrt(14)], atol=0.001)
+                    expected = [16.0, 16.0, 1/np.sqrt(14)] if specular_probe_mode == 0 else [
+                        (14*16.0 + 128.0)/15, np.sqrt((14*16.0**2 + 128.0**2)/15), 1/np.sqrt(15)]
+                    np.testing.assert_allclose(current[[3, 6, 7]], expected, rtol=0.001, atol=0.001)
                     np.testing.assert_allclose(history[[3, 6]], [16.0, 16.0], atol=0.001)
                     np.testing.assert_allclose(matching[1, 1], [14/15, 1.0], atol=0.001)
                     np.testing.assert_allclose(moment_lanes(read_image('colortex6', size, 4)[7, 7])[3], 128.0)
@@ -344,7 +376,7 @@ def run_variant(ctx, fixture, fast):
                     np.testing.assert_allclose(response[..., 0], expected_response, rtol=0.003, atol=1e-6)
                     if f == 10:
                         assert np.any((response[..., 0] > 0.001) & (response[..., 0] < 0.99))
-                        paired_checks['direction_only_gate_max_abs_error'] = float(
+                        paired_checks['gate_max_abs_error'] = float(
                             np.max(abs(response[..., 0] - expected_response)))
                 if f == 12:
                     usable = response[..., 1] > 0.0
@@ -378,10 +410,13 @@ def run_variant(ctx, fixture, fast):
                 else:
                     np.testing.assert_allclose(t[center][:7], r[center][:7], atol=0.003)
             if f == 5:
-                alpha = (r[center][3] - 2.0 * (channel + 1)) / (30.0 * (channel + 1))
+                alpha = (r[center][3] - 2.0 * (channel + 1)) / (light_step * (channel + 1))
                 expected_b = (1.0 - alpha) * (2.0 * (channel + 1)) ** 2 + alpha * y ** 2
                 np.testing.assert_allclose(r[center][6] ** 2, expected_b, rtol=0.002)
             assert 0.0 < t[center][7] <= r[center][7]
+        if f == 5 and fast:
+            debug = np.frombuffer(buffers[6].read(), dtype='u4')
+            light_step_alpha = plane(debug, 1)[..., 3].view('f4')
         if f in (7, 8):
             # A planar mirror has distinct axes at adjacent pixels. The
             # projected kernel footprint gives these pixels finite support.
@@ -399,9 +434,101 @@ def run_variant(ctx, fixture, fast):
 
     if not fast:
         # At N=4 the larger root of the capped quadratic gives alpha=2/5.
-        np.testing.assert_allclose(trace[4]['raw_y'], [14.0, 28.0], atol=0.02)
+        expected_y = (2.0 + (2.0 / 5.0) * light_step) * np.array([1.0, 2.0])
+        np.testing.assert_allclose(trace[4]['raw_y'], expected_y, atol=0.002)
         np.testing.assert_allclose(trace[4]['raw_q'], [0.5, 0.5], atol=0.002)
-    return {'dispatches': len(passes), 'frames': trace, **paired_checks}
+
+    # Place the optical axis on an integer RT pixel and move along it. The
+    # central donor keeps full coverage, isolating the projected area effect.
+    projection = np.frombuffer(state[64:128], dtype='f4').reshape(4, 4).T.copy()
+    projection[0, 2] = 1.0 - 2.0 * center[1] / width
+    projection[1, 2] = 1.0 - 2.0 * center[0] / height
+    write_frame_camera(state, projection)
+    seed[0]['energy'].value = 2.0
+    seed[0]['surfaceMotionValid'].value = 1.0
+    seed[0]['mirrorImpulse'].value = 0
+    zoom = {}
+    for name, mode, advance in (
+        ('approach_blended_reflection', 1, 0.75),
+        ('approach_mirror', 2, 0.75),
+        ('approach_environment', 3, 0.75),
+        ('retreat_mirror', 2, -0.75),
+    ):
+        for buffer in buffers.values():
+            buffer.clear()
+        struct.pack_into('<i', state, 348, 20)
+        struct.pack_into('<3f', state, 272, 0.0, 0.0, 0.0)
+        frame.write(state)
+        seed[0]['zoomReflection'].value = mode
+        seed[0]['cameraAdvance'].value = 0.0
+        dispatch(seed)
+        for pass_ in passes.values():
+            dispatch(pass_)
+
+        frame.write(struct.pack('<i', 21), offset=348)
+        frame.write(struct.pack('<3f', 0.0, 0.0, -advance), offset=272)
+        seed[0]['cameraAdvance'].value = advance
+        dispatch(seed)
+        diffuse = np.frombuffer(buffers[2].read(), dtype='u4')
+        diffuse_meta = plane(diffuse, 5)[center][2:].view('f4')
+        optical_diffuse_q = moment_lanes(plane(diffuse, 3)[center])[7]
+        for n, pass_ in passes.items():
+            if n < 66:
+                dispatch(pass_)
+        dispatch(passes[66])
+        reflect = np.frombuffer(buffers[3].read(), dtype='u4')
+        specular_words = plane(reflect, 4)
+        specular_meta = specular_words[center].view('f4')
+        hit, filtered_increase = moment_lanes(specular_words[center][1:2])
+        assert hit == (65504.0 if mode == 3 else 0.5)
+        np.testing.assert_allclose([diffuse_meta[1], specular_meta[0]], [1.0, 1.0], atol=1e-5)
+        optical_q = [optical_diffuse_q, moment_lanes(plane(reflect, 0)[center])[7]]
+        np.testing.assert_array_equal(optical_q, [1.0, 1.0])
+        scale = 0.298475 * np.log(39.4115 - 39.0029 * 0.75) if mode == 1 else 1.0
+        virtual_depth = 2.0 + 0.5 * scale
+        qs = max(2.0 / (2.0 - advance), 1.0)
+        qv = max(virtual_depth / (virtual_depth - advance), 1.0) if mode != 3 else 1.0
+        expected = [max(3.0 / (3.0 - advance), 1.0), (1.0 - scale) * qs + scale * qv]
+        corrected = 1.0 + np.array([diffuse_meta[0], specular_meta[3]])
+        np.testing.assert_allclose(corrected, expected, atol=0.0015, err_msg=name)
+
+        case = {'history_q': corrected.tolist()}
+        if fast:
+            # Each supported tap is on the same depth plane in this fixture.
+            tile_meta = specular_words[center_tile]
+            weights = tile_meta[..., 0].view('f4')
+            if specular_probe_mode == 0:
+                base_q = moment_lanes(plane(reflect, 0)[center_tile])[..., 7]
+                increase = tile_meta[..., 3].view('f4')
+            else:
+                previous_q = moment_lanes(plane(reflect, 3)[center])[7]
+                np.testing.assert_allclose(filtered_increase, previous_q * (expected[1] - 1.0),
+                                           atol=0.0015, err_msg=name)
+                base_q = moment_lanes(read_image('colortex5', size, 4)[center_tile])[..., 7]
+                increase = moment_lanes(tile_meta[..., 1:2])[..., 1]
+            expected_probe_q = min(float(np.average(base_q + increase, weights=weights)), 1.0)
+
+        # The signals agree during camera motion, leaving the standard temporal weight.
+        for n, pass_ in passes.items():
+            if n > 66:
+                dispatch(pass_)
+            if n == 67:
+                y, x = probe_center
+                reduced_history = moment_lanes(read_image(atlas, size, 4)[y, x + probe_width])
+                np.testing.assert_allclose(reduced_history[7], expected_probe_q, atol=0.0015,
+                                           err_msg=name)
+                case['probe_history_q'] = float(reduced_history[7])
+
+        diffuse = np.frombuffer(buffers[2].read(), dtype='u4')
+        reflect = np.frombuffer(buffers[3].read(), dtype='u4')
+        raw_q = [float(moment_lanes(plane(diffuse, 1)[center])[7]),
+                 float(moment_lanes(plane(reflect, 2)[center])[7])]
+        q_next = 1.0 / np.sqrt(1.0 + np.reciprocal(np.square(corrected)))
+        np.testing.assert_allclose(raw_q, q_next, atol=0.0015, err_msg=name)
+        case['temporal_q'] = raw_q
+        zoom[name] = case
+
+    return {'dispatches': len(passes), 'frames': trace, 'projection_area': zoom, **paired_checks}, light_step_alpha
 
 
 def main():
@@ -416,10 +543,19 @@ def main():
     fixture = report_dir / 'trace_fixture.csh'
     fixture.write_text(FIXTURE, encoding='utf-8')
     ctx = moderngl.create_standalone_context(require=430)
+    spatial_confidence = check_spatial_confidence(ctx, report_dir)
+    off, _ = run_variant(ctx, fixture, False)
+    current, current_alpha = run_variant(ctx, fixture, True, specular_probe_mode=1)
+    paired, paired_alpha = run_variant(ctx, fixture, True, specular_probe_mode=0)
+    alpha_difference = abs(current_alpha - paired_alpha)
+    y, x = np.unravel_index(np.argmax(alpha_difference), alpha_difference.shape)
+    assert alpha_difference[y, x] > 0.001
     report = {'renderer': ctx.info['GL_RENDERER'], 'resolution': [67, 23],
-              'spatial_confidence': check_spatial_confidence(ctx, report_dir),
-              'response_off': run_variant(ctx, fixture, False),
-              'response_on': run_variant(ctx, fixture, True)}
+              'spatial_confidence': spatial_confidence, 'response_off': off,
+              'response_on': current, 'paired_response': paired,
+              'light_step_comparison': {'pixel_xy': [int(x), int(y)],
+                                        'current_only_alpha': float(current_alpha[y, x]),
+                                        'paired_alpha': float(paired_alpha[y, x])}}
     for off, on in zip(report['response_off']['frames'][4]['raw_y'],
                        report['response_on']['frames'][4]['raw_y']):
         assert on > off + 0.02, (off, on)

@@ -1,6 +1,13 @@
 #include "/lib/constants.glsl"
 #include "/lib/buffers/frame_data.glsl"
 
+#if MOMENT_SPECULAR && MOMENT_PROBE
+#include "/denoiser/core/probe.glsl"
+#if MOMENT_SPECULAR_PROBE_MODE == 0
+#define MOMENT_PAIRED_PROBE
+#endif
+#endif
+
 layout(local_size_x = 16, local_size_y = 16) in;
 #if MOMENT_PROBE
 const vec2 workGroupsRender = vec2(0.25, 0.25);
@@ -9,7 +16,7 @@ uniform usampler2D momentProbeGuideSampler;
 #include "/denoiser/core/full_guide.glsl"
 #endif
 
-#if defined(MOMENT_PAIRED_PROBE) && MOMENT_LEVEL == 6
+#if MOMENT_SPECULAR && MOMENT_PROBE && MOMENT_LEVEL == 6
 #include "/denoiser/debug/debug_buffer.glsl"
 #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_FILTERED_CURRENT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_GATE_ESTIMATOR_VARIANCE
 #include "/denoiser/core/full_guide.glsl"
@@ -41,9 +48,7 @@ uvec4 momentLoadSignal(ivec2 p) {
     return texelFetch(MOMENT_SIGNAL_TEXTURE, p, 0);
 }
 
-#ifdef MOMENT_PAIRED_PROBE
-#include "/denoiser/core/probe.glsl"
-
+#if MOMENT_SPECULAR && MOMENT_PROBE
 uvec4 momentLoadProbeHistory(ivec2 p, ivec2 size) {
     return momentLoadSignal(p + momentProbeHistoryOffset(size));
 }
@@ -57,15 +62,21 @@ void main() {
     size = (size + 3) / 4;
 #endif
     if (!momentInside(p, size)) return;
-#ifdef MOMENT_PAIRED_PROBE
+#if MOMENT_SPECULAR && MOMENT_PROBE
     if (!momentMatchedProbeEnabled()) return;
+#endif
+#if MOMENT_SPECULAR && MOMENT_PROBE && MOMENT_LEVEL == 6
     uvec4 guide = momentLoadGuide(p);
+#ifdef MOMENT_PAIRED_PROBE
     MomentProbePair signal = momentSpatialFilter(p, size, guide);
-    uvec4 currentWords = momentPack(signal.current);
-    uvec4 historyWords = momentPack(signal.history);
-#if MOMENT_LEVEL == 6
-    MomentState current = momentRead(currentWords);
-    MomentState old = momentRead(historyWords);
+    MomentState current = momentRead(momentPack(signal.current));
+    MomentState old = momentRead(momentPack(signal.history));
+#else
+    MomentState current = momentRead(momentSpatialFilter(p, size));
+    // Only the leading rectangle is filtered in this mode. The history
+    // reduction from composite67 stays in the other colortex4 rectangle.
+    MomentState old = momentRead(momentLoadProbeHistory(p, size));
+#endif
     vec2 matching = unpackHalf2x16(guide.y);
     vec2 response = vec2(0.0);
     if (matching.x > 0.0 && current.q > 0.0 && old.q > 0.0) {
@@ -87,10 +98,10 @@ void main() {
         }
     }
 #endif
-#else
-    imageStore(MOMENT_SIGNAL_OUTPUT, p, currentWords);
-    imageStore(MOMENT_SIGNAL_OUTPUT, p + momentProbeHistoryOffset(size), historyWords);
-#endif
+#elif defined(MOMENT_PAIRED_PROBE)
+    MomentProbePair signal = momentSpatialFilter(p, size, momentLoadGuide(p));
+    imageStore(MOMENT_SIGNAL_OUTPUT, p, momentPack(signal.current));
+    imageStore(MOMENT_SIGNAL_OUTPUT, p + momentProbeHistoryOffset(size), momentPack(signal.history));
 #else
     imageStore(MOMENT_SIGNAL_OUTPUT, p, momentSpatialFilter(p, size));
 #endif

@@ -10,7 +10,9 @@ layout(rgba32ui) uniform writeonly uimage2D colorimg4;
 layout(rgba32ui) uniform writeonly uimage2D momentProbeGuide;
 #if MOMENT_SPECULAR
 #include "/denoiser/core/probe.glsl"
+#if MOMENT_SPECULAR_PROBE_MODE != 0
 uniform usampler2D colortex5;
+#endif
 uniform usampler2D colortex6;
 #endif
 
@@ -68,16 +70,33 @@ void main() {
             float w = exp(-momentPlaneDistance(plane, representative, t, z));
 #if MOMENT_SPECULAR
             geometryMass += w;
-            vec4 reprojection = uintBitsToFloat(
-                reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, uvec2(t))]);
-            if (reprojection.x <= 0.0) continue;
-            MomentState old = momentRead(texelFetch(colortex5, t, 0));
             MomentState raw = momentRead(texelFetch(colortex6, t, 0));
-            if (!momentValid(old) || !momentValid(raw)) continue;
-            // Both sides see the same valid samples and geometric weights.
-            w *= reprojection.x;
-            momentAdd(history, old, w);
-            retentionMass += w * reprojection.z;
+            bool rawValid = momentValid(raw);
+            uvec4 reprojection = reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, uvec2(t))];
+            float coverage = uintBitsToFloat(reprojection.x);
+            float historyWeight = 0.0;
+            if (coverage > 0.0 && (MOMENT_SPECULAR_PROBE_MODE != 0 || rawValid)) {
+#if MOMENT_SPECULAR_PROBE_MODE == 0
+                // composite66 stages reprojected temporal history in N0.
+                MomentState old = momentRead(reflectBuffer.data[addr(SPEC_N_LIGHT, uvec2(t))]);
+                float qIncrease = uintBitsToFloat(reprojection.w);
+#else
+                MomentState old = momentRead(texelFetch(colortex5, t, 0));
+                float qIncrease = unpackHalf2x16(reprojection.y).y;
+#endif
+                if (momentValid(old)) {
+                    historyWeight = w * coverage;
+                    // Keep the corrected q until momentAverage bounds the probe packet.
+                    old.q += qIncrease;
+                    momentAdd(history, old, historyWeight);
+                    retentionMass += historyWeight * uintBitsToFloat(reprojection.z);
+                }
+            }
+            if (!rawValid) continue;
+#if MOMENT_SPECULAR_PROBE_MODE == 0
+            if (historyWeight <= 0.0) continue;
+            w = historyWeight;
+#endif
 #else
             MomentState raw = momentRead(readDiffuseLightRTRaw(uvec2(t)));
             if (!momentValid(raw)) continue;
@@ -92,6 +111,7 @@ void main() {
     // A tile with negligible support stays empty, including its q.
     if (sum.mass > 1e-20)
         current.q = min(sqrt(independentQ2) / sum.mass, 1.0);
+    float guideMass = sum.mass;
     uint metadata = 0u;
 #if MOMENT_SPECULAR
     if (history.mass > 1e-8) {
@@ -99,14 +119,15 @@ void main() {
         float retention = clamp(retentionMass / history.mass, 0.0, 1.0);
         metadata = packHalf2x16(vec2(support, retention));
     }
+#if MOMENT_SPECULAR_PROBE_MODE == 0
+    guideMass = geometryMass;
     if ((metadata & 0xffffu) == 0u)
         current = momentEmpty();
+#endif
     imageStore(colorimg4, historyTexel,
         (metadata & 0xffffu) != 0u ? momentPack(momentAverage(history)) : uvec4(0u));
-#else
-    float geometryMass = sum.mass;
 #endif
     imageStore(colorimg4, p, momentPack(current));
     imageStore(momentProbeGuide, p, momentPackProbeGuide(p, representative, depth,
-        geometryMass / 16.0, metadata));
+        guideMass / 16.0, metadata));
 }

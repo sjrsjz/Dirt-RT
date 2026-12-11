@@ -2,6 +2,7 @@
 #define DENOISER_DIFFUSE_REPROJECTION_GLSL
 
 #include "/denoiser/core/state.glsl"
+#include "/denoiser/history/reprojection_confidence.glsl"
 
 #ifndef MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE
 #define MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE 1.0
@@ -151,6 +152,27 @@ bool diffuseTemporalFootprintContains(vec3 historyPosition,
     return positive || negative;
 }
 
+float diffuseTemporalHistoryArea(uvec2 pixel, vec3 position, vec3 normal,
+        mat3 rays, vec2 currentSize, mat4 historyProjection,
+        vec4 historyClip, vec2 historySize) {
+    vec2 ndc = vec2(pixel) / currentSize * 2.0 - 1.0;
+    vec3 ray = rays * vec3(ndc, 1.0);
+    float incidence = dot(normal, ray);
+    if (abs(incidence) <= 1e-6 * length(ray)) return 1.0;
+
+    // Differentiate X = ray * dot(normal, position) / dot(normal, ray)
+    // on the same opaque plane used to validate the history taps.
+    vec2 slope = vec2(dot(normal, rays[0]), dot(normal, rays[1])) / incidence;
+    vec4 dx = historyProjection * vec4(rays[0] - ray * slope.x, 0.0);
+    vec4 dy = historyProjection * vec4(rays[1] - ray * slope.y, 0.0);
+    vec2 historyNdc = historyClip.xy / historyClip.w;
+    float projectiveScale = dot(normal, position) / (incidence * historyClip.w);
+    vec2 pixelScale = projectiveScale * historySize / currentSize;
+    dx.xy = (dx.xy - historyNdc * dx.w) * pixelScale;
+    dy.xy = (dy.xy - historyNdc * dy.w) * pixelScale;
+    return abs(diffuseTemporalCross2(dx.xy, dy.xy));
+}
+
 void invalidatePreparedDiffuseHistory(uvec2 pixel, uint currentFrameId) {
     writeDiffuseDenoisedReprojectionInvalidForFrame(pixel, currentFrameId);
     diffuseBuffer.data[addr(DIF_N_SWAP, pixel)] = uvec4(0u);
@@ -231,9 +253,18 @@ void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
         invalidatePreparedDiffuseHistory(currentPixel, currentFrameId);
         return;
     }
-    diffuseBuffer.data[addr(DIF_N_SWAP, currentPixel)] = momentPack(momentAverage(raw));
+    MomentState history = momentAverage(raw);
+    float qIncrease = 0.0;
+#if MOMENT_HISTORY_CAP > 1
+    vec2 historySize = vec2(resolution_global);
+    float area = diffuseTemporalHistoryArea(currentPixel, currentPosition,
+        footprint.geometryNormal, currentRayDirections, currentResolution,
+        historyViewProjection, previousClip, historySize);
+    qIncrease = history.q * (momentHistoryQScale(area, historySize) - 1.0);
+#endif
+    diffuseBuffer.data[addr(DIF_N_SWAP, currentPixel)] = momentPack(history);
     writeDiffuseDenoisedReprojectionForFrame(currentPixel, currentFrameId,
-        momentAverage(filtered), raw.mass);
+        momentAverage(filtered), raw.mass, qIncrease);
 }
 
 #endif

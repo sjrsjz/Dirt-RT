@@ -191,12 +191,13 @@ void main() {
 
     MaxEntEncoding diffuse = readDiffuseFiltered(xy);
     PSRResolveData psr = readPSRResolve(xy);
-    bool reusedScreen;
-    vec3 refractionLighting = resolvePSRRefraction(psr, diffuse, reusedScreen);
     SpecularMaxEnt reflectionMaxEnt;
     float reflectionVirtualDistance, reflectionDebugWeight;
     readReflMaxEnt(xy, reflectionMaxEnt, reflectionVirtualDistance,
         reflectionDebugWeight);
+
+    bool reusedScreen;
+    vec3 refractionLighting = resolvePSRRefraction(psr, diffuse, reusedScreen);
 
     float primaryIor = primaryTransmissionIor(primaryS.y);
     float primaryEtaRatio = eye_medium_global != 0u
@@ -322,9 +323,10 @@ void main() {
     }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_KISH_EFFECTIVE_SAMPLES
-    // Read the committed current-frame history, not the final blend weight.
-    fragColor.xyz = debugKishEffectiveSamples(momentNeff(momentRead(
-        reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)]).q));
+    {
+        uvec4 history = reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)];
+        fragColor.xyz = debugKishEffectiveSamples(momentNeff(momentRead(history).q));
+    }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_SPECULAR_RESOLVED_HISTORY_CONTRIBUTION
     // Exact history coefficient used by the Raw RT temporal commit: 1-alpha.

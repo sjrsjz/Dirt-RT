@@ -17,9 +17,7 @@ layout(rgba32ui) uniform writeonly uimage2D colorimg4;
 
 #ifdef MOMENT_FAST_RESPONSE
 #include "/denoiser/core/full_guide.glsl"
-#if MOMENT_SPECULAR
 #include "/denoiser/core/probe.glsl"
-#endif
 uniform usampler2D momentProbeGuideSampler;
 uniform usampler2D momentResponseSampler;
 
@@ -58,20 +56,26 @@ void main() {
 #if MOMENT_SPECULAR
     MomentState current = momentRead(texelFetch(colortex6, p, 0));
     MomentState old = momentRead(reflectBuffer.data[addr(SPEC_N_LIGHT, pixel)]);
-    vec2 guide = uintBitsToFloat(reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, pixel)].xy);
-    float coverage = guide.x;
+    uvec4 guide = reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, pixel)];
+    vec2 reprojection = uintBitsToFloat(guide.xw);
+    float hitDistance = unpackHalf2x16(guide.y).x;
 #else
     float distance = uintBitsToFloat(diffuseBuffer.data[addr(DIF_N_SURFACE, pixel)].w);
     MomentState current = distance >= 0.0 && !isinf(distance)
         ? momentRead(readDiffuseLightRTRaw(pixel)) : momentEmpty();
     MomentState old = momentRead(readDiffuseSwapRaw(pixel));
-    float coverage = readDiffuseReprojectionCoverage(pixel, uint(frame_id));
+    vec2 reprojection = readDiffuseReprojectionMetadata(pixel, uint(frame_id));
 #endif
 
     bool valid = momentValid(current);
-    float alpha = valid && momentValid(old)
-        ? momentTemporalAlpha(current.q, old.q, clamp(coverage, 0.0, 1.0),
-            float(MOMENT_HISTORY_CAP)) : 1.0;
+    float alpha = 1.0;
+    if (valid && momentValid(old)) {
+        // Reprojected packets store q <= 1. A shrunken footprint can have
+        // fewer than one effective sample, so apply its FP32 correction here.
+        old.q += reprojection.y;
+        alpha = momentTemporalAlpha(current.q, old.q, clamp(reprojection.x, 0.0, 1.0),
+            float(MOMENT_HISTORY_CAP));
+    }
     float baseAlpha = alpha;
 #ifdef MOMENT_FAST_RESPONSE
     if (alpha < 1.0)
@@ -86,8 +90,8 @@ void main() {
         MaxEntGeometry geometry = maxentLoadGeometry(pixel);
         writeMomentSpecularTemporalHistory(pixel, words, geometry.position,
             geometry.normal, specularHistoryMaterialSignature(geometry.materialID),
-            guide.y, geometry.roughness);
-        debugWriteSpecularTemporalState(pixel, words.xyz, guide.y, 1.0 - alpha);
+            hitDistance, geometry.roughness);
+        debugWriteSpecularTemporalState(pixel, words.xyz, hitDistance, 1.0 - alpha);
     } else {
         reflectBuffer.data[addr(SPEC_N_HISTGEO, pixel)] = uvec4(0u);
         reflectBuffer.data[addr(SPEC_N_HISTLIGHT, pixel)] = uvec4(0u);

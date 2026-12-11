@@ -10,8 +10,8 @@
 // Reflection has no current-frame position plane. Primary position is
 // reconstructed from the compact G-buffer. Before continuation tracing, ray0
 // uses N4 for the surface-reprojected guiding proposal. After tracing,
-// reflection reprojection reuses N4 for coverage, hit distance and material
-// roughness retention.
+// reflection reprojection reuses N4 for coverage, packed hit distance and
+// filtered history q increment, material roughness retention, and raw history q increment.
 #define SPEC_N_LIGHT     0u
 #define SPEC_N_HISTGEO   1u
 #define SPEC_N_HISTLIGHT 2u
