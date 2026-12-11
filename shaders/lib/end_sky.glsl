@@ -3,7 +3,6 @@
 
 #include "/lib/fonts/sga.glsl"
 
-#define END_PI  3.141592653589793
 #define END_TAU 6.283185307179586
 
 float endHash11(float x) {
@@ -146,7 +145,6 @@ float endRuneRing(
 
     // Strict grid boundary mask — clean seams between glyphs
     float cellMask = step(max(abs(cp.x), abs(cp.y)), 0.98);
-    float insideStrip = 1.0 - step(halfCell, abs(q.y));
 
     // Anti-aliasing width — fwidth unavailable in raygen; use fixed small width.
     // SDF coverage inherently provides smooth edges via distance interpolation.
@@ -169,7 +167,7 @@ float endRuneRing(
     float glyphSdf = skeletonDist - 0.1;
     float glyphCoverage = endSdfCoverage(glyphSdf, aaGlyph);
 
-    return glyphCoverage * occupied * insideStrip * cellMask;
+    return glyphCoverage * occupied * cellMask;
 }
 
 vec3 sampleEndFbmBackground(vec3 rd) {
@@ -190,9 +188,13 @@ vec3 sampleEndFbmBackground(vec3 rd) {
     vec3 purpleScale = vec3(10, 0.4, 10);
 
     vec3 purpleOffset1 = vec3(t * 0.015, t * 0.035, t * -0.012);
-    vec3 purpleOffset2 = vec3(-t * 0.01, t * 0.025, t * 0.018);
 
-    float purpleBase = endFbm(normalize(vec3(rd.x, 0.0, rd.z)) * purpleScale + purpleOffset1);
+    vec2 horiz = vec2(rd.x, rd.z);
+    float horizLen = length(horiz);
+    vec3 horizDir = horizLen > 1e-6
+        ? vec3(horiz.x / horizLen, 0.0, horiz.y / horizLen)
+        : vec3(1.0, 0.0, 0.0);
+    float purpleBase = endFbm(horizDir * purpleScale + purpleOffset1);
     float purpleDensity = purpleBase;
 
     purpleDensity = smoothstep(0.5, 0.75, purpleDensity);

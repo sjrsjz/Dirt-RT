@@ -5,15 +5,15 @@
 // Shared homogeneous-medium extinction.
 // Applies Beer-Lambert absorption through a homogeneous segment of a block.
 //
-// Water: physically-based absorption coefficients (real measured values, m⁻¹)
-//         R: 0.14426950  G: 0.04328085  B: 0.05770780
+// Water: Beer-Lambert absorption coefficients (m⁻¹, natural log base)
+//         R: 0.10  G: 0.03  B: 0.04
 // Glass/ice use the authored transmission tint and alpha as a per-block
 // transmittance. Their interfaces remain color-neutral and only contribute
 // Fresnel, so tint is applied exactly once and scales with travelled distance.
 // ===========================================================================
 
-// Pure-water absorption coefficients (m⁻¹) at RGB wavelengths
-const vec3 WATER_ABSORPTION = vec3(0.14426950, 0.04328085, 0.05770780);
+// Water absorption coefficients (m⁻¹) at RGB wavelengths (natural log base).
+const vec3 WATER_ABSORPTION = vec3(0.10, 0.03, 0.04);
 
 vec3 waterVolumeTransmittance(float segmentDistance) {
     return exp2(-max(segmentDistance, 0.0) * WATER_ABSORPTION

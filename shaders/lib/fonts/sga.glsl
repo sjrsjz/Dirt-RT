@@ -1,3 +1,6 @@
+#ifndef DIRT_RT_FONTS_SGA_GLSL
+#define DIRT_RT_FONTS_SGA_GLSL
+
 // SGA (Standard Galactic Alphabet) compact SDF font — data-driven version.
 // All 26 glyphs (A-Z) encoded as primitive drawing instructions in flat arrays.
 // A unified evaluation loop replaces the 26 separate per-glyph functions,
@@ -206,7 +209,7 @@ float sdBezier(vec2 pos, vec2 A, vec2 B, vec2 C) {
         return sqrt(dot2(d + (c + b * t) * t));
     } else {
         float z = sqrt(-p);
-        float v = acos(q / (p * z * 2.0)) / 3.0;
+        float v = acos(clamp(q / (p * z * 2.0), -1.0, 1.0)) / 3.0;
         float m = cos(v);
         float n = sin(v) * 1.732050808;
         vec3 t = clamp(vec3(m + m, -n - m, n - m) * z - kx, 0.0, 1.0);
@@ -244,3 +247,5 @@ float sdf_sga(int idx, vec2 p) {
     }
     return d;
 }
+
+#endif // DIRT_RT_FONTS_SGA_GLSL

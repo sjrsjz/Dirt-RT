@@ -64,7 +64,7 @@ const uint diffuseHistoryStampSalt = 0x5b00u;
 
 uint packDiffuseHistoryWeightStamp(float historyWeight) {
     if (!(historyWeight >= 0.0) || isinf(historyWeight)) historyWeight = 0.0;
-    uint packedWeight = packHalf2x16(vec2(historyWeight, 0.0)) & 0xffffu;
+    uint packedWeight = packHalf2x16(vec2(min(historyWeight, 65504.0), 0.0)) & 0xffffu;
     uint stamp = (uint(frame_id) & 0xffffu) ^ diffuseHistoryStampSalt;
     return packedWeight | (stamp << 16u);
 }

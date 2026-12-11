@@ -87,7 +87,7 @@ vec3 linear_to_srgb(vec3 linear_color) {
 vec3 apply_shadow_toe(vec3 x, float k) {
     // x: 输入的 HDR 颜色
     // k: 暗部压制系数
-
+    if (k <= 0.0) return x;
     float luma = dot(x, vec3(0.2126f, 0.7152f, 0.0722f));
     float lumaCurved = luma + log((1.0 + k * exp(-luma)) / (1.0 + k));
     x *= lumaCurved / max(luma, 1e-6);

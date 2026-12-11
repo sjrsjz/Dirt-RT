@@ -455,14 +455,13 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                     * RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD;
             // Cache-eligible when:
             //   Diffuse + setting (≥3 avoids corner block artifacts), OR
-            //   Specular lobe (roughness-based OR sharp after 1 reflection), OR
-            //   Arrived via specular — secondary surface after mirror reflection.
+            //   Specular lobe (roughness-based OR sharp after 1 secondary reflection), OR
+            //   Arrived via specular — diffuse secondary surface after mirror reflection.
             bool diffuseEligible = sampledDiffuseLobe
                     && bounceNumber >= RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE;
             bool specularLobeEligible = current_type == REFLECTION
-                    && (nextCascadedRoughness2 >= roughThreshold2 || bounceNumber >= 2);
-            bool viaSpecularEligible = arrivedViaSpecular
-                    && current_type != REFRACTION && bounceNumber >= 2;
+                    && (nextCascadedRoughness2 >= roughThreshold2 || bounceNumber >= 3);
+            bool viaSpecularEligible = arrivedViaSpecular && sampledDiffuseLobe;
             bool cacheEligible = !refreshDiffuseHistory && !inside
                     && (diffuseEligible || specularLobeEligible || viaSpecularEligible);
             if (cacheEligible) {

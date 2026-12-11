@@ -64,13 +64,20 @@ vec3 constrainMappedNormal(vec3 mappedNormal, vec3 geometryNormal,
     return N;
 }
 
-float adhesion(vec3 n, vec3 w, vec3 g, float a) {
-    float tanA = sqrt(max(pow(abs(dot(n, w)), -2) - 1, 0));
-    float tanB = sqrt(max(pow(abs(dot(n, g)), -2) - 1, 0));
+float surfaceWaterAdhesion(vec3 n, float a) {
+    // Rainwater retention on upward-facing rough microfacets (w = g = (0, -1, 0)).
+    // Algebraic rewrite of 2a² / ((1 + sqrt(1 + a²tan²θ))(tanθ + sqrt(tan²θ + a²))sqrt(tan²θ + a²))
+    // avoiding pow(0, -2) UB on vertical faces and 0/0 NaN on smooth horizontal faces.
+    float c = n.y;
+    if (c <= 0.0) return 0.0;
+    if (a <= 1e-6) return c >= 0.9999 ? 1.0 : 0.0;
+    float c2 = c * c;
+    float s2 = max(1.0 - c2, 0.0);
+    float s = sqrt(s2);
     float a2 = a * a;
-    float t = sqrt(tanB * tanB + a2);
-    return (float(dot(n, g) < 0) * 2 * a2 /
-        ((1 + sqrt(1 + a2 * tanA * tanA)) * (tanB + t) * t));
+    float u = sqrt(s2 + a2 * c2);
+    float v = sqrt(c2 + a2 * s2);
+    return (2.0 * a2 * c2 * c) / max((c + v) * (s + u) * u, 1e-20);
 }
 
 float labPbrEmissionStrength(float alpha) {
@@ -139,9 +146,9 @@ Material getMaterial(vec4 albedo, vec4 macroNormal, vec4 specular, mat3 tbn, flo
     material.emission = albedo.rgb * labPbrEmissionStrength(specular.a);
 
     // === Wetness modulation ===
-    float adhesion_ = clamp(adhesion(geometryNormal, vec3(0, -1, 0), vec3(0, -1, 0), material.roughness) + 0.25, 0.0, 1.0);
+    float adhesion_ = clamp(surfaceWaterAdhesion(geometryNormal, material.roughness) + 0.25, 0.0, 1.0);
     float porousWetness = min(wetStrength * adhesion_
-        * min(skylight / 255.0, 1.0) * porosity, 1.0);
+        * clamp(skylight, 0.0, 1.0) * porosity, 1.0);
     float absorbedWater = porousWetness * MAX_WETNESS;
     float surfaceWetness = min(porousWetness + wetness * 0.15, 1.0)
         * MAX_WETNESS;

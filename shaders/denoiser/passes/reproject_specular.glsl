@@ -112,7 +112,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
         }
         MomentState r = momentRead(reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)]);
         if (!momentValid(r)) continue;
-#if MOMENT_SPECULAR_PROBE_MODE != 0
+#if defined(MOMENT_FAST_RESPONSE) && MOMENT_SPECULAR_PROBE_MODE != 0
         MomentState s = momentRead(reflectBuffer.data[addr(SPEC_N_HISTMETA, xy)]);
         if (!momentValid(s)) continue;
         momentAdd(filtered, s, w);

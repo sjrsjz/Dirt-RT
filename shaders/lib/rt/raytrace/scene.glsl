@@ -98,7 +98,7 @@ SurfaceGeometry loadSurfaceGeometry(SurfaceRayPayload hit) {
     int signByte = bitfieldExtract(int(RT_QUAD_VERTEX(slot, quadIndex, 0u).tangentAndNormal.x), 24, 8);
     surface.bitangentSign = signByte > 0 ? 1.0 : -1.0;
     surface.tint = clamp(color0 * weights.x + color1 * weights.y + color2 * weights.z, 0.0, 1.0);
-    surface.skylight = clamp(dot(skylight, weights), 0.0, 1.0);
+    surface.skylight = clamp(dot(skylight, weights) * (1.0 / 240.0), 0.0, 1.0);
     return surface;
 }
 

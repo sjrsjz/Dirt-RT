@@ -56,31 +56,12 @@ void ggxQLiCdfParameters(float k,float alpha,vec3 axis,vec3 view,vec3 ns,vec3 ng
     float mg=clamp(dot(mean,ng),-1.0,1.0),vg=dot(view,ng);
     float spread=s*sqrt(max(0.0,1.0-mv*mv))+(1.0-k);
     float gate=min(1.0,(1.0-k)+s/(s+abs(q1))+s/(s+abs(q2)));
-    float f[21]=float[21](k,s,q1*0.5+0.5,q2*0.5+0.5,qv*0.5+0.5,v,g*0.5+0.5,vg*0.5+0.5,a,
-        q1/dn*0.5+0.5,q2/dg*0.5+0.5,h,mn,mv*0.5+0.5,mg*0.5+0.5,
-        a/(a+s+abs(q1)),v/(v+a),v/(v+s+abs(q1)),gate,log2(s)/24.0+1.0,log2(a)/16.0+1.0);
+    float f[21]=float[21](
+        2.0*k-1.0, 2.0*s-1.0, q1, q2, qv, 2.0*v-1.0, g, vg, 2.0*a-1.0,
+        q1/dn, q2/dg, 2.0*h-1.0, 2.0*mn-1.0, mv, mg,
+        2.0*(a/(a+s+abs(q1)))-1.0, 2.0*(v/(v+a))-1.0, 2.0*(v/(v+s+abs(q1)))-1.0,
+        2.0*gate-1.0, log2(s)/12.0+1.0, log2(a)/8.0+1.0);
     float l0[GGX_QLI_CDF_WIDTH],l1[GGX_QLI_CDF_WIDTH],raw[6];
-    f[0]=2.0*f[0]-1.0;
-    f[1]=2.0*f[1]-1.0;
-    f[2]=2.0*f[2]-1.0;
-    f[3]=2.0*f[3]-1.0;
-    f[4]=2.0*f[4]-1.0;
-    f[5]=2.0*f[5]-1.0;
-    f[6]=2.0*f[6]-1.0;
-    f[7]=2.0*f[7]-1.0;
-    f[8]=2.0*f[8]-1.0;
-    f[9]=2.0*f[9]-1.0;
-    f[10]=2.0*f[10]-1.0;
-    f[11]=2.0*f[11]-1.0;
-    f[12]=2.0*f[12]-1.0;
-    f[13]=2.0*f[13]-1.0;
-    f[14]=2.0*f[14]-1.0;
-    f[15]=2.0*f[15]-1.0;
-    f[16]=2.0*f[16]-1.0;
-    f[17]=2.0*f[17]-1.0;
-    f[18]=2.0*f[18]-1.0;
-    f[19]=2.0*f[19]-1.0;
-    f[20]=2.0*f[20]-1.0;
     l0[0]=ggxQLiCdfSoft(ggxQLiCdfB0[0]+ggxQLiCdfW0[0]*f[0]+ggxQLiCdfW0[1]*f[1]+ggxQLiCdfW0[2]*f[2]+ggxQLiCdfW0[3]*f[3]+ggxQLiCdfW0[4]*f[4]+ggxQLiCdfW0[5]*f[5]+ggxQLiCdfW0[6]*f[6]+ggxQLiCdfW0[7]*f[7]+ggxQLiCdfW0[8]*f[8]+ggxQLiCdfW0[9]*f[9]+ggxQLiCdfW0[10]*f[10]+ggxQLiCdfW0[11]*f[11]+ggxQLiCdfW0[12]*f[12]+ggxQLiCdfW0[13]*f[13]+ggxQLiCdfW0[14]*f[14]+ggxQLiCdfW0[15]*f[15]+ggxQLiCdfW0[16]*f[16]+ggxQLiCdfW0[17]*f[17]+ggxQLiCdfW0[18]*f[18]+ggxQLiCdfW0[19]*f[19]+ggxQLiCdfW0[20]*f[20]);
     l0[1]=ggxQLiCdfSoft(ggxQLiCdfB0[1]+ggxQLiCdfW0[21]*f[0]+ggxQLiCdfW0[22]*f[1]+ggxQLiCdfW0[23]*f[2]+ggxQLiCdfW0[24]*f[3]+ggxQLiCdfW0[25]*f[4]+ggxQLiCdfW0[26]*f[5]+ggxQLiCdfW0[27]*f[6]+ggxQLiCdfW0[28]*f[7]+ggxQLiCdfW0[29]*f[8]+ggxQLiCdfW0[30]*f[9]+ggxQLiCdfW0[31]*f[10]+ggxQLiCdfW0[32]*f[11]+ggxQLiCdfW0[33]*f[12]+ggxQLiCdfW0[34]*f[13]+ggxQLiCdfW0[35]*f[14]+ggxQLiCdfW0[36]*f[15]+ggxQLiCdfW0[37]*f[16]+ggxQLiCdfW0[38]*f[17]+ggxQLiCdfW0[39]*f[18]+ggxQLiCdfW0[40]*f[19]+ggxQLiCdfW0[41]*f[20]);
     l0[2]=ggxQLiCdfSoft(ggxQLiCdfB0[2]+ggxQLiCdfW0[42]*f[0]+ggxQLiCdfW0[43]*f[1]+ggxQLiCdfW0[44]*f[2]+ggxQLiCdfW0[45]*f[3]+ggxQLiCdfW0[46]*f[4]+ggxQLiCdfW0[47]*f[5]+ggxQLiCdfW0[48]*f[6]+ggxQLiCdfW0[49]*f[7]+ggxQLiCdfW0[50]*f[8]+ggxQLiCdfW0[51]*f[9]+ggxQLiCdfW0[52]*f[10]+ggxQLiCdfW0[53]*f[11]+ggxQLiCdfW0[54]*f[12]+ggxQLiCdfW0[55]*f[13]+ggxQLiCdfW0[56]*f[14]+ggxQLiCdfW0[57]*f[15]+ggxQLiCdfW0[58]*f[16]+ggxQLiCdfW0[59]*f[17]+ggxQLiCdfW0[60]*f[18]+ggxQLiCdfW0[61]*f[19]+ggxQLiCdfW0[62]*f[20]);

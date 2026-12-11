@@ -167,12 +167,15 @@ RadianceCache emptyCache() {
     return rc;
 }
 PackedRadianceCache packRadianceCache(RadianceCache rc) {
+    vec4 r = clamp(rc.maxent.maxentR, vec4(-65504.0), vec4(65504.0));
+    vec4 g = clamp(rc.maxent.maxentG, vec4(-65504.0), vec4(65504.0));
+    vec4 b = clamp(rc.maxent.maxentB, vec4(-65504.0), vec4(65504.0));
     PackedRadianceCache p;
     p.word0 = uvec4(
-        packHalf2x16(rc.maxent.maxentR.xy), packHalf2x16(rc.maxent.maxentR.zw),
-        packHalf2x16(rc.maxent.maxentG.xy), packHalf2x16(rc.maxent.maxentG.zw));
-    p.word1 = uvec4(packHalf2x16(rc.maxent.maxentB.xy),
-        packHalf2x16(rc.maxent.maxentB.zw),
+        packHalf2x16(r.xy), packHalf2x16(r.zw),
+        packHalf2x16(g.xy), packHalf2x16(g.zw));
+    p.word1 = uvec4(packHalf2x16(b.xy),
+        packHalf2x16(b.zw),
         floatBitsToUint(rc.W), floatBitsToUint(rc.M));
     return p;
 }

@@ -11,7 +11,7 @@ vec3 outsideMediumTransmittance(float t, float originY, float directionY) {
 #ifdef ATMOSPHERE_LUT
     if (useAtmosphereLut) return atmosphereSegmentTransmittance(originY, directionY, t);
 #endif
-    return exp2(-max(b_Q * (b_P.x - originY) * t
+    return exp2(-max(b_Q * (P - originY) * t
                     - 0.5 * b_Q * t * t * directionY, 0.0) * LOG2_E);
 }
 

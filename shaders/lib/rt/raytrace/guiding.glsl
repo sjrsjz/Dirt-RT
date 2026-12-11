@@ -101,9 +101,7 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
                 || dot(currentGeometryNormal, historyNormal) <= 0.0)
             continue;
 
-        vec3 historyWorld = prevRaytracingCamPos
-            + decodeNormalU(geometryWords.y) * historyDistance;
-        vec3 historyPosition = historyWorld - prevRaytracingCamPos;
+        vec3 historyPosition = decodeNormalU(geometryWords.y) * historyDistance;
         vec3 historyPositionCurrent = historyPosition - cameraDelta;
         if (abs(dot(historyPositionCurrent - currentSurfacePosition,
                 currentGeometryNormal)) > depthThreshold)

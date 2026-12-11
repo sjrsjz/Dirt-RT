@@ -17,7 +17,7 @@ uint addr(uint N, uvec2 xy) {
 }
 
 uint addr(uint N, ivec2 xy) {
-    return addr(N, uvec2(xy));
+    return addr(N, uvec2(max(xy, ivec2(0))));
 }
 
 // ===========================================================================
