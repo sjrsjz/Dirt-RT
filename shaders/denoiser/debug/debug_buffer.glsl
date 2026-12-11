@@ -4,7 +4,6 @@
 #include "/lib/settings.glsl"
 #include "/lib/buffers/addr.glsl"
 #include "/lib/common/oct_encode.glsl"
-#include "/lib/common/pack_half.glsl"
 #include "/lib/debug/view_ids.glsl"
 
 // Dedicated per-pixel diagnostic records. Debug producers never borrow a

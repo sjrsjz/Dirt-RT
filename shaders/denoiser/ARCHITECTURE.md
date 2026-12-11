@@ -104,7 +104,7 @@ q_{\rm out}^2
 =\sum_j(1-f_j^2)(b'_j)^2+\left(\sum_j f_j b'_j\right)^2.
 $$
 
-模型等价于相关矩阵 $\operatorname{diag}(1-f^2)+ff^\mathrm T$。它包含所有邻居之间的交叉相关，所有载荷为 1 时退化为 $q_{\rm out}=\sum a_jq_j$。探针坐标舍入后若两个 tap 指向同一 texel，额外补上 $2b'_j b'_k(1-f_jf_k)$，使该对样本完全相关。[探针别名处理](models/spatial_probe_model.glsl)
+模型等价于相关矩阵 $\operatorname{diag}(1-f^2)+ff^\mathrm T$。它包含所有邻居之间的交叉相关，所有载荷为 1 时退化为 $q_{\rm out}=\sum a_jq_j$。
 
 ## 4×4 快速光响应
 

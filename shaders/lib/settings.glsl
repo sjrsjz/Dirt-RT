@@ -93,9 +93,7 @@
 #endif
 
 /*
-const int depthtex0Format = RGBA32F;
 const int colortex0Format = RGBA32F;
-const int colortex2Format = RGBA32F;
 const int colortex3Format = RGBA32UI;
 const int colortex4Format = RGBA32UI;
 const int colortex5Format = RGBA32UI;
@@ -103,8 +101,6 @@ const int colortex6Format = RGBA32UI;
 const int colortex7Format = RGBA32F;
 const int colortex8Format = RGBA32F;
 
-const bool depthtex0Clear = true;
-const bool colortex2Clear = true;
 const bool colortex3Clear = true;
 const bool colortex4Clear = true;
 const bool colortex5Clear = true;

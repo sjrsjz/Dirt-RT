@@ -23,19 +23,6 @@
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
-// tiledSize8x8 — 单层 8×8 瓦片存储尺寸（像素数）
-//
-//   = ceil(w/8) × ceil(h/8) × 64
-//
-//   用途：分配总缓冲区大小 = 层数 × tiledSize8x8(w, h)
-// ---------------------------------------------------------------------------
-uint tiledSize8x8(uint w, uint h) {
-    uint tilesX = (w + 7u) >> 3;
-    uint tilesY = (h + 7u) >> 3;
-    return (tilesX * tilesY) << 6;
-}
-
-// ---------------------------------------------------------------------------
 // tiledAddr8x8 — 8×8 瓦片线性地址编码
 //
 //   参数:
@@ -66,34 +53,6 @@ uint tiledAddr8x8(uint N, uint w, uint h, uint x, uint y) {
     uint levelStride = (tilesPerRow * ((h + 7u) >> 3)) << 6;
 
     return N * levelStride + (tileIndex << 6) + localIndex;
-}
-
-// ---------------------------------------------------------------------------
-// tiledAddrInverse8x8 — 瓦片地址反解（单层内）
-//
-//   参数:
-//     index — 层内瓦片地址 (0 .. tiledSize8x8(w,h)-1)
-//     w     — 图像宽度（像素）
-//     h     — 图像高度（像素） [保留以保持接口对称]
-//     x, y  — [out] 还原的像素坐标
-//
-//   注意: 反解对残瓦中的无效槽位也能正确还原坐标，
-//         调用方需自行判断 x < w && y < h。
-// ---------------------------------------------------------------------------
-void tiledAddrInverse8x8(uint index, uint w, uint h, out uint x, out uint y) {
-    uint tilesPerRow = (w + 7u) >> 3;
-
-    uint tileIndex = index >> 6;
-    uint localIndex = index & 63u;
-
-    uint tileY = tileIndex / tilesPerRow;
-    uint tileX = tileIndex - tileY * tilesPerRow;
-
-    uint localY = localIndex >> 3;
-    uint localX = localIndex & 7u;
-
-    x = (tileX << 3) + localX;
-    y = (tileY << 3) + localY;
 }
 
 #endif // TILED_ADDR_GLSL

@@ -4,16 +4,17 @@
 #include "/lib/buffers/addr.glsl"
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/common/oct_encode.glsl"
-#include "/lib/common/pack_half.glsl"
 
 // ===========================================================================
 // Binding 0 — GeometryMaterialBuffer pack/unpack (native uvec4 storage)
 // ===========================================================================
 // N=0: uvec4(oct(geometryNormal), half(roughness)|materialID16,
 //             oct(textureNormal), floatBits(primaryDistance))
-// N=1: vec4(packHalf(spR,spG), packHalf(spB,dfR), packHalf(dfG,dfB), pad)
-// N=2: vec4(packHalf(trR,trG), packHalf(trB,emR), packHalf(emG,emB), pad)
-// N=3: vec4(packHalf(ltR,ltG), packHalf(ltB,abR), packHalf(abG,abB), pad)
+// N=1: uvec4(packHalf(spR,spG), packHalf(spB,dfR), packHalf(dfG,dfB), pad)
+// N=2: uvec4(packHalf(trR,trG), packHalf(trB,emR), packHalf(emG,emB), pad)
+// N=3: uvec4(packHalf(ltR,ltG), packHalf(ltB,abR), packHalf(abG,abB), pad)
+// N=4: uvec4(floatBits(motion.xyz), floatBits(motionValid))
+// N=5: uvec4(packHalf(Cs.rg), packHalf(Cs.b,Cd.r), packHalf(Cd.gb), packHalf(S.xy))
 // The per-frame jittered primary ray is reconstructed from the native RT
 // pixel grid and published inverse view-projection; it is not stored per pixel.
 // A negative distance is the sole sky/invalid-surface marker.
@@ -37,10 +38,6 @@ float readPrimaryDistance(uvec2 xy) {
         geomBuffer.data[addr(GEO_N_GEOMETRY, xy)].w);
 }
 
-vec3 readPrimaryGeometryNormal(uvec2 xy) {
-    return decodeNormalU(readPrimaryGeometryWords(xy).x);
-}
-
 vec3 reconstructPrimaryRayNdc(vec2 ndc) {
     return normalize((rtInverseViewProjection * vec4(ndc, 0.0, 1.0)).xyz);
 }
@@ -55,10 +52,6 @@ vec3 reconstructPrimaryRay(uvec2 xy, uvec2 rayResolution) {
 
 vec3 reconstructPrimaryRay(uvec2 xy) {
     return reconstructPrimaryRay(xy, resolution_global);
-}
-
-vec3 readPrimaryTextureNormal(uvec2 xy) {
-    return decodeNormalU(readPrimaryGeometryWords(xy).z);
 }
 
 vec3 reconstructPrimaryRelativePosition(uvec2 xy, float distance) {

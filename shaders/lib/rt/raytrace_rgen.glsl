@@ -15,14 +15,11 @@
 #include "/lib/rt/payload.glsl"
 #include "/lib/rt/volume_extinction.glsl"
 #include "/lib/rt/hit_footprint.glsl"
-#include "/lib/common/bicubic.glsl"
 // constants.glsl includes settings.glsl — must precede pom.glsl for option overrides
 #include "/lib/constants.glsl"
-#include "/lib/settings.glsl"
 #include "/lib/rt/pom.glsl"
 #include "/lib/rt/mipmap.glsl"
 #include "/lib/sky.glsl"
-#include "/lib/math/quaternions.glsl"
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/buffers/frame_data.glsl"
 #include "/lib/rt/camera_state.glsl"
@@ -40,7 +37,6 @@
 // one of FIRST_LOBE_DIFFUSE / FIRST_LOBE_REFLECTION / FIRST_LOBE_REFRACTION.
 #if !defined(PRIMARY_GBUFFER_PASS) && !defined(FIRST_LOBE_DIFFUSE) && !defined(FIRST_LOBE_REFLECTION) && !defined(FIRST_LOBE_REFRACTION)
 #define FIRST_LOBE_DIFFUSE
-#define FIRST_LOBE_VAL 2
 #endif
 
 
@@ -82,7 +78,7 @@ float rtCurrentConeSpread = 0.0;
 #include "/lib/rt/raytrace/scene.glsl"
 #include "/lib/rt/raytrace/transport.glsl"
 #ifdef TERRAIN_LIGHT_BVH
-#if defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION)
+#if !defined(RADIANCE_CACHE_TRACE) && (defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION))
 #include "/lib/rt/vulkanite/terrain_lights.glsl"
 #endif
 #endif

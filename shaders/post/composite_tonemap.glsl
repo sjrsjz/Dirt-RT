@@ -4,7 +4,6 @@
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/constants.glsl"
 #include "/lib/debug/view_ids.glsl"
-#include "/lib/post_processing/tonemap.glsl"
 #ifdef ATMOSPHERE_LUT
 #include "/lib/atmosphere/integrate.glsl"
 #endif

@@ -51,11 +51,6 @@ HalfVector computeHalfVector(vec3 wo, vec3 wi) {
 // Evaluate GGX microfacet BRDF: f(wo, wi) × NoL, and VNDF sampling PDF.
 // Returns false if any degenerate angle; caller treats as bsdf_weight = 0.
 // The caller applies MIS weighting externally (pdfMix or pdfNDF×P_spec).
-vec3 evaluateSurfaceFresnel(vec3 wo, vec3 H, vec3 Cs, float Sx,
-    float transmissionSelector, float etaRatio) {
-    return surfaceFresnel(wo, H, Cs, Sx, transmissionSelector, etaRatio);
-}
-
 bool evaluateSpecularBRDF(
     vec3 wo, vec3 wi, vec3 macroNormal, vec3 Cs, float Sx,
     float transmissionSelector, float etaRatio, float roughness,
@@ -83,7 +78,7 @@ bool evaluateSpecularBRDF(
         float D = GGX_D(NoH, dot(tangent, tangent), rough);
         float smithV = GGX_smithRoot(NoV, rough);
         float smithL = GGX_smithRoot(NoL, rough);
-        vec3 Fh = evaluateSurfaceFresnel(
+        vec3 Fh = surfaceFresnel(
                 wo, hv.H, Cs, Sx, transmissionSelector, etaRatio);
 
         // Common denominators for f*NoL, q_vndf and their ratio. In

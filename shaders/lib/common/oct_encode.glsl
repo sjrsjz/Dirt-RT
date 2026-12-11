@@ -31,13 +31,4 @@ vec3 decodeNormalU(uint packed_) {
     return normalize(n);
 }
 
-// Float-carrier compatibility wrappers for floating-point render targets.
-float encodeNormal(vec3 n) {
-    return uintBitsToFloat(encodeNormalU(n));
-}
-
-vec3 decodeNormal(float f) {
-    return decodeNormalU(floatBitsToUint(f));
-}
-
 #endif // OCT_ENCODE_GLSL

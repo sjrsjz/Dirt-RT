@@ -41,8 +41,4 @@ vec3 SampleUniformHemisphere(vec3 geometryNormal, vec2 xi) {
     return tangent * localDir.x + bitangent * localDir.y + geometryNormal * localDir.z;
 }
 
-vec3 SampleUniformHemisphere(vec3 geometryNormal, vec3 pos) {
-    return SampleUniformHemisphere(geometryNormal, rand2(pos));
-}
-
 #endif // DIRT_RT_LIB_MATH_SAMPLING_GLSL

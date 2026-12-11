@@ -4,7 +4,6 @@
 #include "/lib/buffers/addr.glsl"
 #include "/denoiser/debug/debug_buffer.glsl"
 #include "/lib/buffers/gbuffer.glsl"
-#include "/lib/common/pack_half.glsl"
 #include "/denoiser/core/state.glsl"
 #include "/lib/lighting/maxent_encode.glsl"
 

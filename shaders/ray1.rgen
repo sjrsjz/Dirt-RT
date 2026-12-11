@@ -1,5 +1,4 @@
 #version 460 core
 // Diffuse continuation. The primary surface is loaded from ray0's G-buffer.
 #define FIRST_LOBE_DIFFUSE
-#define FIRST_LOBE_VAL 2
 #include "/lib/rt/raytrace_rgen.glsl"

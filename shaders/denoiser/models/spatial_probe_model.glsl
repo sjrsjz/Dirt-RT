@@ -24,12 +24,10 @@ const float momentSpatialTapVarianceScale = 0.64910996;
 #define MOMENT_PROBE_SUM MomentProbePairSum
 #define MOMENT_PROBE_CENTER MomentProbePair
 #define MOMENT_PROBE_POPULATION mat2
-#define MOMENT_PROBE_WEIGHT vec2
 #else
 #define MOMENT_PROBE_SUM MomentSpatialSum
 #define MOMENT_PROBE_CENTER MomentState
 #define MOMENT_PROBE_POPULATION vec2
-#define MOMENT_PROBE_WEIGHT float
 #endif
 
 void momentFilterTaps(inout MOMENT_PROBE_SUM sum, MOMENT_PROBE_CENTER center,
@@ -131,4 +129,3 @@ void momentFilterTaps(inout MOMENT_PROBE_SUM sum, MOMENT_PROBE_CENTER center,
 #undef MOMENT_PROBE_SUM
 #undef MOMENT_PROBE_CENTER
 #undef MOMENT_PROBE_POPULATION
-#undef MOMENT_PROBE_WEIGHT

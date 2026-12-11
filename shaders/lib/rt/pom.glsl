@@ -18,17 +18,11 @@
 #define BINARY_SEARCH_STEPS 6
 #endif
 
-#define LINEAR_SAMPLING 1
-
 // ---------------------------------------------------------------------------
-// Atlas helpers (same as raytrace_rchit.glsl)
+// Atlas helpers
 // ---------------------------------------------------------------------------
 vec2 pom_getTexCoord(vec2 coord, vec4 atlas) {
     return atlas.xy + fract(coord) * atlas.zw;
-}
-
-vec2 pom_localUV(vec2 uv, vec4 atlas) {
-    return (uv - atlas.xy) / atlas.zw;
 }
 
 // ---------------------------------------------------------------------------
@@ -36,10 +30,8 @@ vec2 pom_localUV(vec2 uv, vec4 atlas) {
 // ---------------------------------------------------------------------------
 float pom_sampleHeight(sampler2D heightTex, vec2 coord, vec4 atlas,
         vec2 res, float mipLevel, int fetchMip) {
-    #if LINEAR_SAMPLING == 1
-    // The old path issued four already-filtered texture() calls and blended
-    // them a second time. A hardware linear lookup is exact away from a sprite
-    // boundary. Only the one-texel wrap seam needs a four-texel fallback.
+    // Hardware linear lookup is exact away from a sprite boundary; only the
+    // one-texel wrap seam needs a four-texel fallback.
     vec2 local = fract(coord);
     ivec2 spriteOrigin = ivec2(round(atlas.xy * res));
     ivec2 spriteSize = max(ivec2(round(atlas.zw * res)), ivec2(1));
@@ -68,10 +60,6 @@ float pom_sampleHeight(sampler2D heightTex, vec2 coord, vec4 atlas,
         height = mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
     }
     return height * POM_DEPTH - POM_DEPTH;
-    #else
-    return textureLod(heightTex, pom_getTexCoord(coord, atlas),
-        mipLevel).a * POM_DEPTH - POM_DEPTH;
-    #endif
 }
 
 // ===========================================================================
@@ -121,24 +109,26 @@ vec2 computeParallaxUV(
         steps++;
     }
 
-    vec2 prevTexCoord = currentTexCoord - dtex;
-    float prevHeight = currentHeight + stepSize;
+    if (steps > 0) {
+        vec2 prevTexCoord = currentTexCoord - dtex;
+        float prevHeight = currentHeight + stepSize;
 
-    for (int i = 0; i < BINARY_SEARCH_STEPS; i++) {
-        dtex *= 0.5;
-        stepSize *= 0.5;
+        for (int i = 0; i < BINARY_SEARCH_STEPS; i++) {
+            dtex *= 0.5;
+            stepSize *= 0.5;
 
-        vec2 midTexCoord = prevTexCoord + dtex;
-        float midHeight = prevHeight - stepSize;
-        float hft = pom_sampleHeight(heightTex, midTexCoord, atlasBox,
-            res, mipLevel, fetchMip);
+            vec2 midTexCoord = prevTexCoord + dtex;
+            float midHeight = prevHeight - stepSize;
+            float hft = pom_sampleHeight(heightTex, midTexCoord, atlasBox,
+                res, mipLevel, fetchMip);
 
-        if (hft > midHeight) {
-            currentTexCoord = midTexCoord;
-            currentHeight = midHeight;
-        } else {
-            prevTexCoord = midTexCoord;
-            prevHeight = midHeight;
+            if (hft > midHeight) {
+                currentTexCoord = midTexCoord;
+                currentHeight = midHeight;
+            } else {
+                prevTexCoord = midTexCoord;
+                prevHeight = midHeight;
+            }
         }
     }
 

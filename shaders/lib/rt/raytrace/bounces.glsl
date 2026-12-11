@@ -28,7 +28,7 @@ void handleFirstBounce_Reflection(
         // normals must not send a visible reflection through the surface.
         if (dot(next_rd, geometryNormal) < 0.0)
             next_rd = reflect(next_rd, geometryNormal);
-        bsdf_weight = evaluateSurfaceFresnel(wo, macroNormal, surf.Cs,
+        bsdf_weight = surfaceFresnel(wo, macroNormal, surf.Cs,
             surf.S.x, surf.S.y, etaRatio);
         qLiResponse = bsdf_weight;
         return;
@@ -133,7 +133,7 @@ void handleSecondaryBounce(
             vec3 wo = -rd_i;
             vec3 wi = next_rd;
             if (sampledDeltaLobe) {
-                vec3 F = evaluateSurfaceFresnel(
+                vec3 F = surfaceFresnel(
                         wo, macroNormal, surf.Cs, surf.S.x, surf.S.y, rs);
                 bsdf_weight = F / max(lobes.P_spec, 1e-8);
                 return;

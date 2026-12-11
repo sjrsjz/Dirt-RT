@@ -245,11 +245,6 @@ bool markRadianceCacheBlockHasGeometry(ivec3 worldBrick, vec3 cameraPosition) {
         1u << (requestIndex & 31u));
     return true;
 }
-bool markRadianceCacheBlockHasGeometry(vec3 worldPos, vec3 cameraPosition) {
-    if (!rcFiniteWorldPosition(worldPos)) return false;
-    return markRadianceCacheBlockHasGeometry(
-        radianceCacheWorldBrick(radianceCacheWorldVoxel(worldPos)), cameraPosition);
-}
 
 uint radianceCacheHash(ivec3 key) {
     uvec3 v = uvec3(key);

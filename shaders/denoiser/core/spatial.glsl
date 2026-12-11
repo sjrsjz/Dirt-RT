@@ -52,7 +52,7 @@ float momentSpatialConfidence(float centerQ, float tapQ) {
         / (tapQ * tapQ + momentSpatialInverseQEpsilon);
 }
 
-float momentAccumulateSpatialTap(inout MomentSpatialSum sum, MomentState s,
+void momentAccumulateSpatialTap(inout MomentSpatialSum sum, MomentState s,
         float distance, float mass, float factor, float confidence) {
     float w = mass * exp(-distance);
     if (w >= 6.103515625e-5) w = float(float16_t(w));
@@ -64,7 +64,6 @@ float momentAccumulateSpatialTap(inout MomentSpatialSum sum, MomentState s,
     float weightedQ = w * s.q;
     sum.sharedQ += factor * weightedQ;
     sum.diagonal += weightedQ * weightedQ * max(1.0 - factor * factor, 0.0);
-    return weightedQ;
 }
 
 #ifdef MOMENT_PAIRED_PROBE
@@ -82,15 +81,15 @@ MomentProbePair momentLoadProbePair(ivec2 p, ivec2 size) {
     return MomentProbePair(momentRead(momentLoadSignal(p)), momentRead(momentLoadProbeHistory(p, size)));
 }
 
-vec2 momentSpatialTap(inout MomentProbePairSum sum, MomentProbePair center,
+void momentSpatialTap(inout MomentProbePairSum sum, MomentProbePair center,
         mat2 centerPopulation, MomentSpatialGuide guide, ivec2 p, ivec2 offset,
         ivec2 size, float mass, vec2 gate, float factor, bool centerTap) {
     ivec2 tap = p + offset;
-    if (!momentInside(tap, size) || mass <= 0.0) return vec2(0.0);
+    if (!momentInside(tap, size) || mass <= 0.0) return;
     MomentProbeGuide sampleGuide = momentReadProbeGuide(momentLoadGuide(tap), tap);
-    if (sampleGuide.coverage <= 0.0 || sampleGuide.depth <= 0.0) return vec2(0.0);
+    if (sampleGuide.coverage <= 0.0 || sampleGuide.depth <= 0.0) return;
     MomentProbePair samplePair = momentLoadProbePair(tap, size);
-    if (samplePair.current.q <= 0.0 || samplePair.history.q <= 0.0) return vec2(0.0);
+    if (samplePair.current.q <= 0.0 || samplePair.history.q <= 0.0) return;
 
     float geometry = momentPlaneDistance(guide.plane, guide.representative,
         sampleGuide.representative, sampleGuide.depth);
@@ -100,38 +99,31 @@ vec2 momentSpatialTap(inout MomentProbePairSum sum, MomentProbePair center,
         samplePair.history, gate, guide.tapVarianceScale);
     float currentConfidence = centerTap ? 1.0 : momentSpatialConfidence(center.current.q, samplePair.current.q);
     float historyConfidence = centerTap ? 1.0 : momentSpatialConfidence(center.history.q, samplePair.history.q);
-    vec2 weightedQ;
-    weightedQ.x = momentAccumulateSpatialTap(sum.current, samplePair.current,
+    momentAccumulateSpatialTap(sum.current, samplePair.current,
         currentDistance + geometry, mass, factor, currentConfidence);
-    weightedQ.y = momentAccumulateSpatialTap(sum.history, samplePair.history,
+    momentAccumulateSpatialTap(sum.history, samplePair.history,
         historyDistance + geometry, mass, factor, historyConfidence);
-    return weightedQ;
-}
-
-void momentAddProbeDiagonal(inout MomentProbePairSum sum, vec2 covariance) {
-    sum.current.diagonal += covariance.x;
-    sum.history.diagonal += covariance.y;
 }
 #else
-float momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
+void momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
         vec2 centerPopulation, MomentSpatialGuide g, ivec2 p, ivec2 offset,
         ivec2 size, float mass, vec2 gate, float factor, bool centerTap) {
     ivec2 t = p + offset;
-    if (!momentInside(t, size) || mass <= 0.0) return 0.0;
+    if (!momentInside(t, size) || mass <= 0.0) return;
 
     uvec4 words = momentLoadGuide(t);
 #if MOMENT_PROBE
     MomentProbeGuide sampleGuide = momentReadProbeGuide(words, t);
     float depth = sampleGuide.depth;
-    if (sampleGuide.coverage <= 0.0) return 0.0;
+    if (sampleGuide.coverage <= 0.0) return;
     ivec2 representative = sampleGuide.representative;
 #else
     float depth = uintBitsToFloat(words.x);
     ivec2 representative = t;
 #endif
-    if (depth <= 0.0) return 0.0;
+    if (depth <= 0.0) return;
     MomentState s = momentRead(momentLoadSignal(t));
-    if (s.q <= 0.0) return 0.0;
+    if (s.q <= 0.0) return;
 
     float distance = momentSpatialLightDistance(center, centerPopulation, s, gate, g.tapVarianceScale);
     distance += momentPlaneDistance(g.plane, g.representative, representative, depth);
@@ -142,14 +134,8 @@ float momentSpatialTap(inout MomentSpatialSum sum, MomentState center,
     }
 #endif
     float confidence = centerTap ? 1.0 : momentSpatialConfidence(center.q, s.q);
-    return momentAccumulateSpatialTap(sum, s, distance, mass, factor, confidence);
+    momentAccumulateSpatialTap(sum, s, distance, mass, factor, confidence);
 }
-
-#if MOMENT_PROBE
-void momentAddProbeDiagonal(inout MomentSpatialSum sum, float covariance) {
-    sum.diagonal += covariance;
-}
-#endif
 #endif
 
 vec3 momentSpatialPlane(MomentProbeGuide c, ivec2 p, ivec2 size) {

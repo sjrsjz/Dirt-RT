@@ -80,10 +80,6 @@ RadianceCacheAddress radianceCacheAddressForPoolVoxel(
     a.token = token; a.slot = slot; a.localIndex = localIndex;
     return a;
 }
-RadianceCache loadRadianceCacheHistWorld(vec3 worldPos) {
-    return loadRadianceCachePlanes(findRadianceCacheAddress(worldPos),
-        RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
-}
 RadianceCache loadRadianceCacheHist(uvec3 voxelCoord, vec3 cameraPosition) {
     return loadRadianceCachePlanes(radianceCacheAddressForVoxel(voxelCoord, cameraPosition),
         RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);

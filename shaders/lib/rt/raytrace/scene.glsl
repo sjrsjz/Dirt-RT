@@ -349,13 +349,6 @@ vec3 evaluateSpecularAlbedo(
         vec3(MAXENT_SPEC_NRD_MATERIAL_FACTOR_MIN_SCALE), vec3(1.0));
 }
 
-vec3 reproject(vec3 worldPos) {
-    vec3 prevPlayerPos = worldPos - prevRaytracingCamPos;
-    vec4 clipPos = rtPrevViewProjection * vec4(prevPlayerPos, 1.0);
-    vec3 ndc = clipPos.xyz / clipPos.w;
-    return ndc * 0.5 + 0.5;
-}
-
 // -----------------------------------------------------------------------------------
 // Direct-lighting helpers are defined next to the sun sampler below.
 // ---------------------------------------------------------------------------

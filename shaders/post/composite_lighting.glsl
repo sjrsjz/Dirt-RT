@@ -1,21 +1,10 @@
 #version 430 core
 
 // ===========================================================================
-// Pass fog: 最终合成 — 雾效、天空、光照组合 (Final Composite)
+// 最终光照解码与合成 (Composite Lighting)
 // ===========================================================================
-// 这是管线末端的合成 pass，负责将各光照分量合成为最终像素颜色。
-//
-// 输入分量:
-//   - diffuse  MaxEntEncoding 入射辐射率场 → Lambert 或 EON 投影 × 漫反射率
-//   - refract  折射颜色 → 直接加到漫反射上
-//   - reflect  反射颜色 → × albedo (金属/镜面度)
-//   - light    直接光照 → 直接加入
-//   - emission 发光     → 直接加入
-//   - absorption 大气透射率 → × 整体颜色
-//
-// 天空:
-//   - distance < -0.5 → 使用 sampleSky() 计算大气散射颜色
-//   - 时域历史已随统一 diffuseIlluminationBuffer (binding 2) 流转，无需额外写回
+// 解码降噪后的漫反射与镜面光照矩，结合 PSR 折射、直接光、自发光与体积雾输出至 colortex0。
+// 天空判定：distance < 0.0。
 // ===========================================================================
 
 #include "/lib/buffers/frame_data.glsl"
@@ -29,8 +18,6 @@
 #include "/lib/lighting/maxent.glsl"
 #include "/lib/lighting/specular_maxent.glsl"
 #include "/lib/lighting/diffuse_maxent.glsl"
-
-in vec2 texCoord;
 
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 fragColor;
@@ -174,12 +161,9 @@ void main() {
     // 分支 2: 表面像素 — 跳过 Geo0，读 Geo1 + 所有光照
     // =========================================================================
     vec3 geometryNormal, specAlbedo, diffAlbedo, transAlbedo, emisVal, lightVal, absorptionVal, rdVal;
-    float rough, pathR;
-    int illumType;
+    float rough;
     geometryNormal = decodeNormalU(primaryGeometryWords.x);
     rough = unpackHalf2x16(primaryGeometryWords.y).x;
-    pathR = rough;
-    illumType = int(primaryGeometryWords.y >> 16u);
     vec3 textureNormal = decodeNormalU(primaryGeometryWords.z);
     readAlbedosPath(GEO_N_ALBEDOS, xy, specAlbedo, diffAlbedo);
     readMiscTransport(GEO_N_MISC, xy, transAlbedo, emisVal);
@@ -192,9 +176,9 @@ void main() {
     MaxEntEncoding diffuse = readDiffuseFiltered(xy);
     PSRResolveData psr = readPSRResolve(xy);
     SpecularMaxEnt reflectionMaxEnt;
-    float reflectionVirtualDistance, reflectionDebugWeight;
-    readReflMaxEnt(xy, reflectionMaxEnt, reflectionVirtualDistance,
-        reflectionDebugWeight);
+    float reflectionVirtualDistanceUnused, reflectionDebugWeightUnused;
+    readReflMaxEnt(xy, reflectionMaxEnt, reflectionVirtualDistanceUnused,
+        reflectionDebugWeightUnused);
 
     bool reusedScreen;
     vec3 refractionLighting = resolvePSRRefraction(psr, diffuse, reusedScreen);
@@ -386,8 +370,7 @@ void main() {
     }
 
     #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_SURFACE_HISTORY_SAMPLE
-    // Trilinear history-cache irradiance at the visible surface plus its
-    // separately stored primary-surface light.
+    // Nearest-voxel history-cache irradiance at the visible surface.
     {
         vec3 relativePos;
         float distance;

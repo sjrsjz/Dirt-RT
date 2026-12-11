@@ -7,9 +7,7 @@ uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 uniform mat4 textureMatrix;
 uniform mat3 normalMatrix;
-uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferModelView;
-uniform vec3 shadowLightPosition;
 out vec2 texCoord;
 out vec3 normal;
 out vec3 viewPos;  // view-space position for linear depth in fragment shader

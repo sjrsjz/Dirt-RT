@@ -14,7 +14,7 @@
 | 路径策略 | `lib/rt/raytrace/bounces.glsl`、`path_trace.glsl` | 第一跳采样、后续混合采样、NEE、缓存终止和轮盘赌 |
 | 引导和折射 | `lib/rt/raytrace/guiding.glsl`、`refraction.glsl` | 历史重投影、混合 PDF、虚拟折射端点 |
 | 介质与光源 | `lib/rt/raytrace/medium.glsl`、`lighting.glsl` | 段吸收/发射、太阳可见性、缓存查询 |
-| 基础数学 | `lib/math/random.glsl`、`sampling.glsl`、`noise.glsl` | 随机序列、正交基和方向采样、程序噪声 |
+| 基础数学 | `lib/math/random.glsl`、`sampling.glsl` | 随机序列、正交基和方向采样 |
 | 微表面 | `lib/pbr/ggx.glsl`、`fresnel.glsl` | GGX、Smith 遮蔽和 Fresnel |
 | 光照表示 | `lib/lighting/maxent.glsl`、`maxent_encode.glsl` | 方向矩、RGB 编码、余弦投影和引导分布 |
 | 反射解码 | `lib/lighting/specular_maxent.glsl`、`specular_cdf/` | 材质调制、响应拟合与独立系数数据 |

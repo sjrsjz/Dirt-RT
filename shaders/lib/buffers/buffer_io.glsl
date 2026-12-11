@@ -1,6 +1,5 @@
 // Scene and lighting buffer interfaces.
 
-#include "/lib/common/pack_half.glsl"
 #include "/lib/buffers/addr.glsl"
 #include "/denoiser/debug/debug_buffer.glsl"
 #include "/lib/buffers/gbuffer.glsl"

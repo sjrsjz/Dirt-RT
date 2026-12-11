@@ -17,9 +17,6 @@ vec4 reflectanceColor(vec3 c, float cosA) {
     return vec4(F0, luma(F0));
 }
 
-float mixp(float F, float S) {
-    return F * S / max(1 + (S - 1) * F, 1e-5);
-}
 float fresnel(vec3 v, vec3 n, float rs) {
     if (rs == 1.0) return 0.0;
     vec2 A;

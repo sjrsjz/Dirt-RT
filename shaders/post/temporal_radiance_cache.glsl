@@ -1,6 +1,4 @@
 #version 430 core
-#ifndef TEMPORAL_RADIANCE_CACHE_GLSL
-#define TEMPORAL_RADIANCE_CACHE_GLSL
 
 // In-place sparse temporal processing. Each pool voxel has exactly one
 // invocation, so neither the RIS reservoir nor the radiance-field accumulator
@@ -8,17 +6,6 @@
 #include "/lib/buffers/radiance_cache.glsl"
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 const ivec3 workGroups = ivec3(16, 16, 16);
-
-bool isFiniteRadianceCacheSample(RadianceCache c) {
-    return !any(isnan(c.maxent.maxentR)) && !any(isinf(c.maxent.maxentR))
-        && !any(isnan(c.maxent.maxentG)) && !any(isinf(c.maxent.maxentG))
-        && !any(isnan(c.maxent.maxentB)) && !any(isinf(c.maxent.maxentB))
-        && !isnan(c.W) && !isinf(c.W)
-        && !isnan(c.M) && !isinf(c.M);
-}
-bool isValidRadianceCacheReservoir(RadianceCache c) {
-    return c.W > 0.0 && c.M > 0.0 && isFiniteRadianceCacheSample(c);
-}
 
 uint radianceCacheRisHash(uint x) {
     x ^= x >> 16u;
@@ -58,7 +45,7 @@ void radianceCacheRisInit(out RadianceCacheRisReservoir r) {
 
 void radianceCacheRisMerge(inout RadianceCacheRisReservoir r,
         RadianceCache candidate, float randomValue) {
-    if (!isValidRadianceCacheReservoir(candidate)) return;
+    if (!radianceCacheValueValid(candidate)) return;
 
     float candidateM = min(candidate.M, max(float(RADIANCE_CACHE_MAX_HIST), 1.0));
     float target = radianceCacheRisTarget(candidate);
@@ -99,7 +86,7 @@ RadianceCache radianceCacheRisFinalize(inout RadianceCacheRisReservoir r) {
         return black;
     }
     float W = r.weightSum / denominator;
-    if (!(W > 0.0) || isnan(W) || isinf(W)) return emptyCache();
+    if (!(W > 0.0) || isinf(W)) return emptyCache();
 
     RadianceCache result = r.selected;
     result.W = W;
@@ -120,63 +107,36 @@ RadianceCache resampleTemporalRadiance(RadianceCache current,
     return radianceCacheRisFinalize(r);
 }
 
-RadianceCache radianceCacheRisEstimate(RadianceCache reservoir,
-        bool currentSampleAvailable) {
-    RadianceCache estimate = emptyCache();
-    if (isValidRadianceCacheReservoir(reservoir)) {
-        estimate.maxent.maxentR = reservoir.maxent.maxentR * reservoir.W;
-        estimate.maxent.maxentG = reservoir.maxent.maxentG * reservoir.W;
-        estimate.maxent.maxentB = reservoir.maxent.maxentB * reservoir.W;
-    } else if (!currentSampleAvailable) {
-        return estimate;
-    }
+RadianceCache smoothTemporalRadiance(RadianceCache current,
+        RadianceCache previousFiltered) {
+    bool currentValid = radianceCacheValueValid(current);
+    bool previousValid = radianceCacheValueValid(previousFiltered);
+    if (!currentValid) return previousValid ? previousFiltered : emptyCache();
 
-    // A valid all-black probe produces an empty RIS selection but is still a
-    // valid zero estimate; preserving it is required for history fade-out.
-    estimate.W = 1.0;
-    estimate.M = 1.0;
-    return estimate;
-}
-
-RadianceCache radianceCacheCurrentEstimate(RadianceCache current) {
-    if (!isValidRadianceCacheReservoir(current)) return emptyCache();
-
-    // CURRENT is a one-sample unbiased estimate of all four MaxEnt moments. Its
-    // importance correction is normally already baked into maxent by ray5, but
-    // canonicalizing W here keeps the filtered planes well-defined if the
-    // producer representation changes later.
+    // CURRENT is a one-sample unbiased estimate of all four MaxEnt moments.
+    // Canonicalize W into the moments before mixing or storing.
     current.maxent.maxentR *= current.W;
     current.maxent.maxentG *= current.W;
     current.maxent.maxentB *= current.W;
     current.W = 1.0;
     current.M = 1.0;
-    return current;
-}
-
-RadianceCache smoothTemporalRadiance(RadianceCache currentEstimate,
-        RadianceCache previousFiltered) {
-    bool currentValid = isValidRadianceCacheReservoir(currentEstimate);
-    bool previousValid = isValidRadianceCacheReservoir(previousFiltered);
-    if (!currentValid) return previousValid ? previousFiltered : emptyCache();
-    if (!previousValid) return currentEstimate;
+    if (!previousValid) return current;
 
     float maxHistory = max(float(RADIANCE_CACHE_FILTER_MAX_HIST), 1.0);
     float previousM = min(previousFiltered.M, max(maxHistory - 1.0, 0.0));
     float combinedM = previousM + 1.0;
     float alpha = 1.0 / combinedM;
 
-    // Filtered planes are stored with W=1, but applying W here also makes a
-    // stale or migrated valid value canonical before it is written back.
     RadianceCache result;
     result.maxent.maxentR = mix(previousFiltered.maxent.maxentR * previousFiltered.W,
-        currentEstimate.maxent.maxentR * currentEstimate.W, alpha);
+        current.maxent.maxentR, alpha);
     result.maxent.maxentG = mix(previousFiltered.maxent.maxentG * previousFiltered.W,
-        currentEstimate.maxent.maxentG * currentEstimate.W, alpha);
+        current.maxent.maxentG, alpha);
     result.maxent.maxentB = mix(previousFiltered.maxent.maxentB * previousFiltered.W,
-        currentEstimate.maxent.maxentB * currentEstimate.W, alpha);
+        current.maxent.maxentB, alpha);
     result.W = 1.0;
     result.M = combinedM;
-    return isFiniteRadianceCacheSample(result) ? result : currentEstimate;
+    return result;
 }
 
 void main() {
@@ -210,12 +170,10 @@ void main() {
     // a multi-directional field into an artificial sharp lobe. Accumulating
     // the raw per-frame moment estimate preserves every sampled direction and
     // is the unbiased estimator required by MaxEnt's nonlinear reconstruction.
-    RadianceCache filtered = smoothTemporalRadiance(
-        radianceCacheCurrentEstimate(current), previousFiltered);
+    RadianceCache filtered = smoothTemporalRadiance(current, previousFiltered);
 
     storeRadianceCachePlanes(address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1,
         reservoir);
     storeRadianceCachePlanes(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1,
         filtered);
 }
-#endif

@@ -10,9 +10,7 @@
 // These are higher-level utilities built on top of the core MaxEnt math library
 // (maxent.glsl). They handle:
 //   - RGB-to-MaxEnt encoding (radiance_to_maxent)
-//   - Irradiance reconstruction (project_maxent_irradiance)
-//   - MaxEntEncoding composition (mix, init, scale, accumulate)
-//   - MaxEntEncoding ⇄ packed vec3 (for SSBO/texture I/O)
+//   - Irradiance reconstruction (project_maxent_irradiance, project_hemisphere_irradiance)
 // ===========================================================================
 
 struct MaxEntEncoding {
@@ -88,18 +86,7 @@ vec3 project_hemisphere_irradiance(MaxEntEncoding encoded, vec3 Ng, vec3 Ns) {
     float omega = encoded.maxEntY.w;
     if (omega <= 1e-8) return vec3(0.0);
     float response = maxent_hemisphere_irradiance(encoded.maxEntY, Ng, Ns) / omega;
-    float t = omega - encoded.CoCg.y;
-    vec3 totalRgb = vec3(t + encoded.CoCg.x, omega + encoded.CoCg.y,
-        t - encoded.CoCg.x);
-    return max(totalRgb, vec3(0.0)) * response;
-}
-
-// MaxEnt composition primitives
-MaxEntEncoding mix_maxent(MaxEntEncoding a, MaxEntEncoding b, float s) {
-    MaxEntEncoding result;
-    result.maxEntY = mix(a.maxEntY, b.maxEntY, s);
-    result.CoCg = mix(a.CoCg, b.CoCg, s);
-    return result;
+    return max(maxent_total_rgb(encoded), vec3(0.0)) * response;
 }
 
 MaxEntEncoding init_maxent() {
@@ -107,40 +94,6 @@ MaxEntEncoding init_maxent() {
     result.maxEntY = vec4(0.0);
     result.CoCg = vec2(0.0);
     return result;
-}
-
-MaxEntEncoding scale_maxent(MaxEntEncoding A, float x) {
-    MaxEntEncoding tmp;
-    tmp.CoCg = A.CoCg * x;
-    tmp.maxEntY = A.maxEntY * x;
-    return tmp;
-}
-
-void accumulate_maxent(inout MaxEntEncoding accum, MaxEntEncoding b, float scale) {
-    accum.maxEntY += b.maxEntY * scale;
-    accum.CoCg += b.CoCg * scale;
-}
-
-// MaxEntEncoding ⇄ packed vec3 (for 3-float SSBO/texture storage)
-vec3 packMaxEnt(MaxEntEncoding encoded) {
-    float s0 = uintBitsToFloat(packHalf2x16(vec2(encoded.maxEntY.x, encoded.maxEntY.y)));
-    float s1 = uintBitsToFloat(packHalf2x16(vec2(encoded.maxEntY.z, encoded.maxEntY.w)));
-    float s2 = uintBitsToFloat(packHalf2x16(vec2(encoded.CoCg.x, encoded.CoCg.y)));
-    return vec3(s0, s1, s2);
-}
-
-MaxEntEncoding unpackMaxEnt(float s0, float s1, float s2) {
-    MaxEntEncoding encoded;
-    vec2 v0 = unpackHalf2x16(floatBitsToUint(s0));
-    vec2 v1 = unpackHalf2x16(floatBitsToUint(s1));
-    vec2 v2 = unpackHalf2x16(floatBitsToUint(s2));
-    encoded.maxEntY = vec4(v0.x, v0.y, v1.x, v1.y);
-    encoded.CoCg = v2;
-    return encoded;
-}
-
-MaxEntEncoding unpackMaxEnt(vec3 s) {
-    return unpackMaxEnt(s.x, s.y, s.z);
 }
 
 #endif // MAXENT_ENCODE_GLSL

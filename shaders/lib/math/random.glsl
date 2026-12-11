@@ -20,12 +20,14 @@ uint whash(uint seed)
     return seed;
 }
 
+float randomUnitFloat(uint bits) {
+    return uintBitsToFloat((bits >> 9u) | 0x3f800000u) - 1.0;
+}
+
 float randcore4()
 {
     wseed = whash(wseed);
-
-    uint m = (wseed >> 9) | 0x3F800000u;
-    return uintBitsToFloat(m) - 1.0;
+    return randomUnitFloat(wseed);
 }
 
 // Fixed-point phase: uint overflow supplies mod 1 before conversion to FP32.
@@ -33,30 +35,6 @@ float randcore4()
 const uint WEYL_FRAME = 0x9e3779b9u;
 const uint WEYL_SAMPLE = 0x6a09e667u;
 uint weyl_idx = 0u;
-
-float randomUnitFloat(uint bits) {
-    return uintBitsToFloat((bits >> 9u) | 0x3f800000u) - 1.0;
-}
-
-float weyl() {
-    weyl_idx += 1u;
-    return randomUnitFloat(iFrame * WEYL_FRAME + weyl_idx * WEYL_SAMPLE);
-}
-
-float rand(vec3 p3)
-{
-    p3 += fract(weyl());
-    p3 = fract(p3 * .1031);
-    p3 += dot(p3, p3.zyx + 31.32);
-    return fract((p3.x + p3.y) * p3.z);
-}
-float rand(vec2 p)
-{
-    p += fract(weyl());
-    vec3 p3 = fract(vec3(p.xyx) * .1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
 
 // -----------------------------------------------------------
 // 2D Weyl sequence — dedicated for importance sampling
