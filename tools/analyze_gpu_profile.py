@@ -54,6 +54,9 @@ GROUPS = {
         'sources': ['denoiser/passes/publish.glsl', 'post/composite_lighting.glsl'],
     },
     'radiance_cache': {'passes': [3], 'sources': []},
+    'volumetric_fog': {'passes': [4, 5],
+                       'sources': ['lib/volume_fog/shadow.glsl',
+                                   'lib/volume_fog/integrate.glsl']},
     'overlay': {'passes': [82], 'sources': []},
     'bloom_prepare_and_blur': {'passes': [90, 91, 92, 93], 'sources': []},
     'bloom_reconstruction_and_tonemap': {

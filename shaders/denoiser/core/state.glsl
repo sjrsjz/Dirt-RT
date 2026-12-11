@@ -115,10 +115,12 @@ float momentTemporalAlpha(float currentQ, float oldQ, float coverage, float cap)
 
 MomentState momentTemporal(MomentState current, MomentState old, float alpha) {
     if (alpha >= 1.0) return current;
-    MomentState result = momentMix(old, current, alpha);
     vec2 weightedQ = vec2((1.0 - alpha) * old.q, alpha * current.q);
-    result.q = sqrt(dot(weightedQ, weightedQ));
-    return result;
+    return MomentState(
+        mix(old.mean, current.mean, alpha),
+        mix(old.chroma, current.chroma, alpha),
+        sqrt(max(mix(old.rms * old.rms, current.rms * current.rms, alpha), 0.0)),
+        sqrt(dot(weightedQ, weightedQ)));
 }
 
 #endif

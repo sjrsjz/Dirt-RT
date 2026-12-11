@@ -89,10 +89,12 @@ bool allocateRadianceCacheBrick(ivec3 worldBrick, uint frameStamp) {
         return false;
     }
     uint slot;
+    uint oldToken;
     uint nextUnused = rcLoad(RC_HEADER_NEXT_UNUSED_ADDR);
     if (nextUnused < uint(RADIANCE_CACHE_POOL_CAPACITY)) {
         slot = nextUnused;
         rcStore(RC_HEADER_NEXT_UNUSED_ADDR, nextUnused + 1u);
+        oldToken = rcLoad(rcMetaAddress(slot, RC_META_TOKEN));
     } else {
         // Nearest-first admission has already pinned every page selected for
         // this frame. A CLOCK scan therefore only needs to find an unpinned
@@ -115,12 +117,11 @@ bool allocateRadianceCacheBrick(ivec3 worldBrick, uint frameStamp) {
                 rcLoad(RC_HEADER_FAILED_ALLOCATIONS_ADDR) + 1u);
             return false;
         }
-        uint oldToken = rcLoad(rcMetaAddress(slot, RC_META_TOKEN));
+        oldToken = rcLoad(rcMetaAddress(slot, RC_META_TOKEN));
         uint oldMapIndex = rcLoad(rcMetaAddress(slot, RC_META_MAP_INDEX));
         if (oldToken < RC_LOCKED_TOKEN)
             rcEraseRadianceCacheMapping(oldMapIndex, oldToken);
     }
-    uint oldToken = rcLoad(rcMetaAddress(slot, RC_META_TOKEN));
     uint newToken = (rcNextGeneration(oldToken) << 12u) | slot;
     rcStore(rcMetaAddress(slot, RC_META_KEY_X), uint(worldBrick.x));
     rcStore(rcMetaAddress(slot, RC_META_KEY_Y), uint(worldBrick.y));
@@ -146,8 +147,6 @@ ivec3 rcRequestWorldBrick(uint requestIndex, ivec3 minBrick) {
     return minBrick + ivec3(x, y, z);
 }
 uint rcDistanceBucket(ivec3 worldBrick, vec3 cameraPosition) {
-    if (!rcFiniteWorldPosition(cameraPosition))
-        return uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT - 1);
     vec3 brickCenter = (vec3(worldBrick) * float(RADIANCE_CACHE_BRICK_SIZE)
         + vec3(0.5 * float(RADIANCE_CACHE_BRICK_SIZE))) * VOXEL_SIZE;
     vec3 delta = abs(brickCenter - cameraPosition);

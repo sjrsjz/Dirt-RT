@@ -20,8 +20,8 @@ RadianceCache samplePreviousRadianceCache(vec3 worldPos) {
     vec3 voxelCoord = radianceCacheWorldToVoxel(worldPos, prevRaytracingCamPos);
     if (!isRadianceCacheSampleInBounds(voxelCoord)) return emptyCache();
     RadianceCacheAddress address = findRadianceCacheAddress(worldPos);
-    if (!radianceCacheAddressHasHistory(address, cam.frameId)) return emptyCache();
-    return loadRadianceCachePlanes(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+    if (!radianceCacheResolvedPoolAddressHasHistory(address, cam.frameId)) return emptyCache();
+    return loadRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
 }
 
 RadianceCacheGuideInfo computeRadianceCacheGuide(vec3 worldPos) {
@@ -35,9 +35,9 @@ RadianceCacheGuideInfo computeRadianceCacheGuide(vec3 worldPos) {
     vec3 voxelCoord = radianceCacheWorldToVoxel(worldPos, prevRaytracingCamPos);
     if (!isRadianceCacheSampleInBounds(voxelCoord)) return guide;
     RadianceCacheAddress address = findRadianceCacheAddress(worldPos);
-    if (!radianceCacheAddressHasHistory(address, cam.frameId)) return guide;
+    if (!radianceCacheResolvedPoolAddressHasHistory(address, cam.frameId)) return guide;
 
-    RadianceCache previous = loadRadianceCachePlanes(
+    RadianceCache previous = loadRadianceCachePlanesResolved(
         address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
     if (!radianceCacheValueValid(previous)) return guide;
     vec4 luminanceMaxEnt = rgb_maxent_luminance(previous.maxent) * previous.W;
@@ -60,7 +60,7 @@ RadianceCacheGuideInfo computeRadianceCacheGuide(vec3 worldPos) {
     // A temporal RIS reservoir is a proposal, never the light-field estimate.
     // Reinforce it only when its selected incoming direction and normalized
     // energy agree with the stable multi-frame MaxEnt moments.
-    RadianceCache reservoir = loadRadianceCachePlanes(
+    RadianceCache reservoir = loadRadianceCachePlanesResolved(
         address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1);
     if (!radianceCacheValueValid(reservoir)) return guide;
     vec4 risMaxEnt = rgb_maxent_luminance(reservoir.maxent);

@@ -107,7 +107,7 @@ void main() {
 #endif
 #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_PREPARED_MONTE_CARLO_VARIANCE
     debugWriteSpecularPreparedMonteCarloStandardDeviation(pixel,
-        valid ? sqrt(momentGateVariance(newState).x) / newState.q : -1.0);
+        valid ? sqrt(momentGatePopulation(newState, 1.8594836).x) : -1.0);
 #endif
 #else
     imageStore(colorimg4, p, words);
@@ -126,7 +126,7 @@ void main() {
 #endif
 #if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_PREPARED_MONTE_CARLO_VARIANCE
     debugWriteDiffusePreparedMonteCarloStandardDeviation(pixel,
-        valid ? sqrt(momentGateVariance(newState).x) / newState.q : -1.0);
+        valid ? sqrt(momentGatePopulation(newState, 1.8594836).x) : -1.0);
 #endif
 #endif
 }

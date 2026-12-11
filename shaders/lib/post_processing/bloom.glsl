@@ -83,8 +83,8 @@ void bloomFindLOD(
         return;
     }
 
-    ivec2 o = (Lx == 0) ? ivec2(0) : sz - (sz >> Lx);
-    ivec2 s = sz >> (Lx + 1);
+    ivec2 o = bloomOrigin(Lx, sz);
+    ivec2 s = bloomSize(Lx, sz);
 
     if (all(greaterThanEqual(c, o)) &&
         all(lessThan(c, o + s))) {

@@ -4,7 +4,7 @@
 // Color importance and interface Fresnel; eta is eta_i / eta_t.
 
 float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
 float pow5(float x) {

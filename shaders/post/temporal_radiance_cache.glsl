@@ -153,13 +153,13 @@ void main() {
     bool hasHistory = radianceCacheResolvedPoolAddressHasHistory(
         address, frameStamp);
     if (hasHistory && !radianceCacheShouldUpdate(worldVoxel, frameStamp)) return;
-    RadianceCache current = loadRadianceCachePlanes(
+    RadianceCache current = loadRadianceCachePlanesResolved(
         address, RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1);
     RadianceCache history = hasHistory
-        ? loadRadianceCachePlanes(address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1)
+        ? loadRadianceCachePlanesResolved(address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1)
         : emptyCache();
     RadianceCache previousFiltered = hasHistory
-        ? loadRadianceCachePlanes(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1)
+        ? loadRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1)
         : emptyCache();
 
     RadianceCache reservoir = resampleTemporalRadiance(
@@ -172,8 +172,8 @@ void main() {
     // is the unbiased estimator required by MaxEnt's nonlinear reconstruction.
     RadianceCache filtered = smoothTemporalRadiance(current, previousFiltered);
 
-    storeRadianceCachePlanes(address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1,
+    storeRadianceCachePlanesResolved(address, RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1,
         reservoir);
-    storeRadianceCachePlanes(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1,
+    storeRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1,
         filtered);
 }

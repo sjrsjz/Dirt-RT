@@ -6,7 +6,7 @@
 
 #if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_NOISE_ONLY_CURRENT_WEIGHT || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_NOISE_ONLY_CURRENT_WEIGHT
 vec3 debugNoiseOnlyCurrentWeight(float currentWeight) {
-    if (!(currentWeight >= 0.0) || isnan(currentWeight) || isinf(currentWeight))
+    if (!(currentWeight >= 0.0) || isinf(currentWeight))
         return vec3(1.0, 0.0, 1.0);
     return jetColormap(clamp(currentWeight, 0.0, 1.0));
 }
@@ -16,8 +16,7 @@ vec3 debugNoiseOnlyCurrentWeight(float currentWeight) {
 vec3 debugMonteCarloVariance(float standardDeviation) {
     // Neutral gray is valid light without a usable uncertainty estimate.
     if (standardDeviation == -2.0) return vec3(0.35);
-    if (!(standardDeviation >= 0.0) || isnan(standardDeviation)
-            || isinf(standardDeviation))
+    if (!(standardDeviation >= 0.0) || isinf(standardDeviation))
         return vec3(1.0, 0.0, 1.0);
     float variance = standardDeviation * standardDeviation;
     // Log2 display of the actual trace variance. V=1 occupies 1/16 of the
@@ -30,7 +29,7 @@ vec3 debugMonteCarloVariance(float standardDeviation) {
 
 #if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_KISH_EFFECTIVE_SAMPLES || DEBUG_VIEW == DEBUG_VIEW_SPECULAR_KISH_EFFECTIVE_SAMPLES
 vec3 debugKishEffectiveSamples(float effectiveSamples) {
-    if (!(effectiveSamples >= 1.0) || isnan(effectiveSamples) || isinf(effectiveSamples)) return vec3(1.0, 0.0, 1.0);
+    if (!(effectiveSamples >= 1.0) || isinf(effectiveSamples)) return vec3(1.0, 0.0, 1.0);
     return jetColormap(clamp(log2(effectiveSamples) / log2(65504.0), 0.0, 1.0));
 }
 #endif
@@ -48,7 +47,7 @@ bool debugReadFinalDenoisedVirtualPosition(ivec2 pixel,
     float virtualDistance, validWeight;
     readReflMaxEnt(uvec2(pixel), unusedSignal, virtualDistance, validWeight);
     if (!(validWeight > 0.0) || !(virtualDistance > 0.0)
-            || isnan(virtualDistance) || isinf(virtualDistance)) {
+            || isinf(virtualDistance)) {
         position = vec3(0.0);
         return false;
     }
@@ -84,7 +83,7 @@ bool debugFinalDenoisedVirtualNormal(ivec2 pixel, out vec3 normal) {
     vec3 virtualTangentY = up - down;
     vec3 unnormalizedNormal = cross(virtualTangentX, virtualTangentY);
     float normalLength2 = dot(unnormalizedNormal, unnormalizedNormal);
-    vec3 fallback = normalize(reconstructPrimaryRay(uvec2(pixel)));
+    vec3 fallback = reconstructPrimaryRay(uvec2(pixel));
     normal = normalLength2 > 1e-20
         ? unnormalizedNormal * inversesqrt(normalLength2) : fallback;
     return !any(isnan(normal)) && !any(isinf(normal));

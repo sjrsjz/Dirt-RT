@@ -115,8 +115,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
         GuideInfo guide = emptyGuideInfo();
         #if defined(FIRST_LOBE_DIFFUSE)
         // Publish geometry before tracing lighting. Its history/motion fields can die here.
-        writeDiffuseSurface(xy, macroNormal, geometryNormal, fb.t,
-            fb.diffuseAlbedo, fb.roughness, fb.surfaceMotion, fb.motionValid);
+        writeDiffuseSurface(xy, geometryNormal, fb.t);
         if (eye_medium_global == isEyeInWater && cam.world_type == uint(world_type_global)) {
             RtCameraMatrices camera = buildRtCameraMatrices(vec2(gl_LaunchSizeEXT.xy));
             prepareDiffuseDenoisedSurfaceReprojection(xy, fb.p - ro, geometryNormal,
@@ -245,8 +244,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             // --- Miss -> sky ---
             if (t2 < -0.5) {
                 vec3 sky = sampleSkyNoSun(ro_i.y, rd_i, lightDir).xyz;
-                vec3 sunDisc = vec3(0.0);
-                sunDisc = sampleSkySunDisc(
+                vec3 sunDisc = sampleSkySunDisc(
                     ro_i.y, rd_i, lightDir).xyz;
                 float discWeight = 1.0;
                 float lightPdf = sunDirectionPdf(rd_i, lightDir);
@@ -423,32 +421,12 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             // The integrated L1 contribution was already added once at this vertex.
             if (cachedDiffuse && sampledDiffuseLobe) break;
 
-            vec3 bsdf_weight;
-            vec3 next_rd;
-            float sampledStrategyPdf;
-            bool sampledDeltaLobe;
-            bool neeCompatible;
-            handleSecondaryBounce(rd_i, ro_o, macroNormal, geometryNormal,
-                surf, lobes, current_type, bsdf_weight, next_rd,
-                sampledStrategyPdf, sampledDeltaLobe, neeCompatible, inside);
-            if (current_type == REFRACTION && inside != surfaceInside) {
-                updatePathMedium(surf, inside, activeMediumBlockID,
-                    activeMediumTint, activeMediumExtinctionWeight);
-            }
-
             float nextCascadedRoughness2 = current_type == DIFFUSION
                 ? 1.0 : cascadedRoughness2 + surf.R.x * surf.R.x;
 
-            #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
-            if (sampleTerrain && sampledDiffuseLobe && depth + 1 < MaxRay) {
-                lastTerrainNee = true;
-                terrainGeometryNormal = geometryNormal;
-                terrainSamplingNormal = macroNormal;
-            }
-            #endif
-
             // --- Radiance-cache path termination ---
-            // Query only after NEE so direct sunlight is never replaced.
+            // Checked before handleSecondaryBounce so cache hits skip BSDF sampling.
+            // Query runs after NEE so direct sunlight is never replaced.
             int bounceNumber = depth + 1;
             float roughThreshold2 =
                 RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD
@@ -484,6 +462,27 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                     break;
                 }
             }
+
+            vec3 bsdf_weight;
+            vec3 next_rd;
+            float sampledStrategyPdf;
+            bool sampledDeltaLobe;
+            bool neeCompatible;
+            handleSecondaryBounce(rd_i, ro_o, macroNormal, geometryNormal,
+                surf, lobes, current_type, bsdf_weight, next_rd,
+                sampledStrategyPdf, sampledDeltaLobe, neeCompatible, inside);
+            if (current_type == REFRACTION && inside != surfaceInside) {
+                updatePathMedium(surf, inside, activeMediumBlockID,
+                    activeMediumTint, activeMediumExtinctionWeight);
+            }
+
+            #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
+            if (sampleTerrain && sampledDiffuseLobe && depth + 1 < MaxRay) {
+                lastTerrainNee = true;
+                terrainGeometryNormal = geometryNormal;
+                terrainSamplingNormal = macroNormal;
+            }
+            #endif
 
             // --- Throughput update ---
             throughput *= bsdf_weight;

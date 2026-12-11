@@ -170,7 +170,7 @@ vec3 sampleAtlas3x3(ivec2 dst, int srcLevel, int dstLevel, ivec2 atlasSize) {
         ivec2 p = base + ivec2(x * stride.x, y * stride.y);
         if (all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, srcSize))) {
             float w = wx[x + 1] * wy[y + 1];
-            sum += bloomSafeFloat(imageLoad(bloomAtlas, srcOrigin + p).rgb) * w;
+            sum += imageLoad(bloomAtlas, srcOrigin + p).rgb * w;
         }
     }
     return sum;
@@ -208,7 +208,7 @@ void main() {
             smL0RG[si] = v.rg;
             smL0B[si] = v.b;
         }
-        if (rectContains(own[0], p)) imageStore(bloomAtlas, bloomOrigin(0, atlasSize) + p, vec4(bloomSafeFloat(v), 1.0));
+        if (rectContains(own[0], p)) imageStore(bloomAtlas, bloomOrigin(0, atlasSize) + p, vec4(v, 1.0));
     }
     barrier();
 
@@ -224,7 +224,7 @@ void main() {
             smL1RG[si] = v.rg;
             smL1B[si] = v.b;
         }
-        if (rectContains(own[1], p)) imageStore(bloomAtlas, bloomOrigin(1, atlasSize) + p, vec4(bloomSafeFloat(v), 1.0));
+        if (rectContains(own[1], p)) imageStore(bloomAtlas, bloomOrigin(1, atlasSize) + p, vec4(v, 1.0));
     }
     barrier();
 
@@ -240,7 +240,7 @@ void main() {
             smL2RG[si] = v.rg;
             smL2B[si] = v.b;
         }
-        if (rectContains(own[2], p)) imageStore(bloomAtlas, bloomOrigin(2, atlasSize) + p, vec4(bloomSafeFloat(v), 1.0));
+        if (rectContains(own[2], p)) imageStore(bloomAtlas, bloomOrigin(2, atlasSize) + p, vec4(v, 1.0));
     }
     barrier();
 
@@ -250,7 +250,7 @@ void main() {
         ivec2 q = ivec2(i % extent3.x, i / extent3.x);
         ivec2 p = needed[3].xy + q;
         vec3 v; SAMPLE_SHARED(v, loadL2, p, levelSize[2], levelSize[3], needed[2]);
-        imageStore(bloomAtlas, bloomOrigin(3, atlasSize) + p, vec4(bloomSafeFloat(v), 1.0));
+        imageStore(bloomAtlas, bloomOrigin(3, atlasSize) + p, vec4(v, 1.0));
     }
     #else
     for (int dstLevel = BLOOM_LOCAL_LEVELS; dstLevel <= 8; ++dstLevel) {
@@ -259,7 +259,7 @@ void main() {
         for (int i = int(lane); i < count; i += 256) {
             ivec2 p = ivec2(i % dstSize.x, i / dstSize.x);
             vec3 v = sampleAtlas3x3(p, dstLevel - 1, dstLevel, atlasSize);
-            imageStore(bloomAtlas, bloomOrigin(dstLevel, atlasSize) + p, vec4(bloomSafeFloat(v), 1.0));
+            imageStore(bloomAtlas, bloomOrigin(dstLevel, atlasSize) + p, vec4(v, 1.0));
         }
         memoryBarrierImage();
         barrier();

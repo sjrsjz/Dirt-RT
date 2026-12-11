@@ -31,9 +31,8 @@ vec3 specularSurfaceFresnel(vec3 wo, vec3 halfVector,
 vec3 projectSpecularMaxEnt(SpecularMaxEnt signal,
         vec3 primaryRay, vec3 macroNormal, vec3 geometryNormal,
         float ggxAlpha, vec3 Cs, vec2 S, float etaRatio) {
-    signal = sanitizeSpecularMaxEnt(signal);
     float totalY = signal.maxEntY.w;
-    if (totalY <= 1e-8)
+    if (!(totalY > 1e-8))
         return vec3(0.0);
 
     vec3 totalRgb = specularMaxEntTotalRgb(signal);

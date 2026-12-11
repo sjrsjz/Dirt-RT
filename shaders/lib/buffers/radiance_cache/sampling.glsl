@@ -15,9 +15,13 @@ RadianceCacheAddress findRadianceCacheAddress(vec3 worldPos) {
     a.localIndex = radianceCacheLocalIndex(voxel, brick);
     return a;
 }
+bool radianceCacheAddressStructurallyValid(RadianceCacheAddress a) {
+    return a.token < RC_LOCKED_TOKEN
+        && a.slot < uint(RADIANCE_CACHE_POOL_CAPACITY)
+        && a.localIndex < RC_VOXELS_PER_BRICK;
+}
 bool validateRadianceCacheAddress(RadianceCacheAddress a) {
-    return a.token < RC_LOCKED_TOKEN && a.slot < uint(RADIANCE_CACHE_POOL_CAPACITY)
-        && a.localIndex < RC_VOXELS_PER_BRICK
+    return radianceCacheAddressStructurallyValid(a)
         && rcLoad(rcMetaAddress(a.slot, RC_META_TOKEN)) == a.token;
 }
 bool radianceCacheAddressHasHistory(RadianceCacheAddress a, uint frameStamp) {
@@ -26,27 +30,31 @@ bool radianceCacheAddressHasHistory(RadianceCacheAddress a, uint frameStamp) {
 }
 bool radianceCacheResolvedPoolAddressHasHistory(
         RadianceCacheAddress a, uint frameStamp) {
-    // For addresses returned immediately by radianceCacheAddressForPoolVoxel.
-    // That function has just read the slot token and execution-group barriers
-    // prevent allocator mutation here, so repeating the token load is wasteful.
-    // Structural bounds remain explicit, preserving defined SSBO access even
-    // if an invalid address is passed accidentally.
-    return a.token < RC_LOCKED_TOKEN
-        && a.slot < uint(RADIANCE_CACHE_POOL_CAPACITY)
-        && a.localIndex < RC_VOXELS_PER_BRICK
+    // For addresses just resolved after the allocator barrier (e.g.
+    // findRadianceCacheAddress or radianceCacheAddressForPoolVoxel), repeating
+    // the RC_META_TOKEN load is wasteful. Structural bounds stay explicit.
+    return radianceCacheAddressStructurallyValid(a)
         && rcLoad(rcMetaAddress(a.slot, RC_META_BIRTH_FRAME)) != rcFrameTag(frameStamp);
 }
-RadianceCache loadRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1) {
-    if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return emptyCache();
+RadianceCache loadRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane0, uint plane1) {
+    if (!radianceCacheAddressStructurallyValid(a)) return emptyCache();
     return unpackRadianceCache(
         rcLoadVec4(rcPayloadAddress(a.slot, plane0, a.localIndex)),
         rcLoadVec4(rcPayloadAddress(a.slot, plane1, a.localIndex)));
 }
-void storeRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1, RadianceCache rc) {
-    if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return;
+void storeRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane0, uint plane1, RadianceCache rc) {
+    if (!radianceCacheAddressStructurallyValid(a)) return;
     PackedRadianceCache p = packRadianceCache(rc);
     rcStoreVec4(rcPayloadAddress(a.slot, plane0, a.localIndex), p.word0);
     rcStoreVec4(rcPayloadAddress(a.slot, plane1, a.localIndex), p.word1);
+}
+RadianceCache loadRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1) {
+    if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return emptyCache();
+    return loadRadianceCachePlanesResolved(a, plane0, plane1);
+}
+void storeRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1, RadianceCache rc) {
+    if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return;
+    storeRadianceCachePlanesResolved(a, plane0, plane1, rc);
 }
 RadianceCacheAddress radianceCacheAddressForVoxel(uvec3 voxelCoord, vec3 cameraPosition) {
     if (any(greaterThanEqual(voxelCoord, uvec3(RADIANCE_CACHE_W, RADIANCE_CACHE_H, RADIANCE_CACHE_D))))

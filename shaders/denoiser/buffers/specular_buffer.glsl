@@ -102,7 +102,7 @@ SpecularMaxEnt specularMaxEntFromRgbDirection(vec3 color, vec3 direction) {
     s.maxEntY = vec4(d * Y, Y);
     s.CoCg = vec2(0.5 * color.r - 0.5 * color.b,
         -0.25 * color.r + 0.5 * color.g - 0.25 * color.b);
-    return sanitizeSpecularMaxEnt(s);
+    return s;
 }
 
 // Exact inverse of the Rec.709 Y + CoCg transform used by
@@ -118,7 +118,6 @@ vec3 specularRec709YCoCgToRgb(float Y, vec2 CoCg) {
 }
 
 vec3 specularMaxEntTotalRgb(SpecularMaxEnt s) {
-    s = sanitizeSpecularMaxEnt(s);
     return max(specularRec709YCoCgToRgb(s.maxEntY.w, s.CoCg),
         vec3(0.0));
 }

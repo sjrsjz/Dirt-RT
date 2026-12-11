@@ -98,15 +98,10 @@ void loadPrimarySurfaceGBuffer(uvec2 xy, vec3 ro, vec3 primaryRay,
     fb.p = ro + positionRelative;
     fb.macro_n = decodeNormalU(geometryWords.z);
     #if defined(FIRST_LOBE_DIFFUSE)
-    readAlbedosPath(GEO_N_ALBEDOS, xy, fb.specularAlbedo,
-        fb.diffuseAlbedo);
-    #elif defined(FIRST_LOBE_REFLECTION)
-    fb.specularAlbedo = readPrimarySpecularAlbedo(xy);
+    vec3 unusedSpecAlbedo;
+    readAlbedosPath(GEO_N_ALBEDOS, xy, unusedSpecAlbedo, fb.diffuseAlbedo);
     #endif
     fb.micro_n = fb.macro_n;
-    #if defined(FIRST_LOBE_REFRACTION)
-    fb.transmissionAlbedo = readPrimaryTransmission(xy);
-    #endif
     fb.rd_o = fb.rd_i;
     fb.refr_dir = fb.rd_i;
 
@@ -156,7 +151,7 @@ void writeReflectionOutput(uvec2 xy, vec3 direction, float hitDistance,
         clamp(directIncident, vec3(0.0), vec3(32000.0)), directIncidentDirection);
     signal.maxEntY += directSignal.maxEntY;
     signal.CoCg += directSignal.CoCg;
-    writeReflMaxEntSample(xy, sanitizeSpecularMaxEnt(signal), hitDistance, direction, virtualNormal);
+    writeReflMaxEntSample(xy, signal, hitDistance, direction, virtualNormal);
 }
 
 #if defined(FIRST_LOBE_REFRACTION)

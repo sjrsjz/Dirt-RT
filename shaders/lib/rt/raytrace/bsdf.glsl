@@ -123,7 +123,7 @@ float evaluateDisneyDiffuseFactor(
     float Fd90 = 0.5 + perceptualRoughness * onePlusVoL;
     float lightScatter = mix(1.0, Fd90, pow5(1.0 - NoL));
     float viewScatter = mix(1.0, Fd90, pow5(1.0 - NoV));
-    return max(lightScatter * viewScatter, 0.0);
+    return lightScatter * viewScatter;
 }
 
 bool evaluateDisneyDiffuseBRDF(

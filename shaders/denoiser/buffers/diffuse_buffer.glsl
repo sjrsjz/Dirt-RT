@@ -185,14 +185,10 @@ void writeDiffuseSurfaceInvalid(uvec2 xy) {
         uvec4(0u, 0u, 0u, floatBitsToUint(-1.0));
 }
 
-void writeDiffuseSurface(uvec2 xy, vec3 macroNormal, vec3 geometryNormal, float distance,
-        vec3 diffuseAlbedo, float roughness, vec3 motion,
-        float motionValid) {
+void writeDiffuseSurface(uvec2 xy, vec3 geometryNormal, float distance) {
     diffuseBuffer.data[addr(DIF_N_SURFACE, xy)] = uvec4(
-        encodeDiffuseNormalOct8(macroNormal) | (encodeDiffuseNormalOct8(geometryNormal) << 16u),
-        packUnorm4x8(clamp(vec4(diffuseAlbedo, roughness), 0.0, 1.0)),
-        packSnorm4x8(vec4(clamp(motion / 4.0, -1.0, 1.0),
-            motionValid >= 0.5 ? 1.0 : 0.0)), floatBitsToUint(distance));
+        encodeDiffuseNormalOct8(geometryNormal) << 16u,
+        0u, 0u, floatBitsToUint(distance));
 }
 
 // ===========================================================================

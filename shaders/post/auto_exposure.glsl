@@ -110,13 +110,12 @@ void main() {
     float targetPupilExposure = calculatePupilExposure(currentLuma);
     float targetNeuralExposure = targetExposure / max(targetPupilExposure, 1e-20);
 
-    pupilExposure = ensurePositive(pupilExposure, targetPupilExposure);
-    neuralExposure = ensurePositive(neuralExposure, targetNeuralExposure);
-
     if (frameCounter <= 1) {
         pupilExposure = targetPupilExposure;
         neuralExposure = targetNeuralExposure;
     } else {
+        pupilExposure = ensurePositive(pupilExposure, targetPupilExposure);
+        neuralExposure = ensurePositive(neuralExposure, targetNeuralExposure);
         float pupilSpeed = (targetPupilExposure < pupilExposure) ? 6.0 : 1.5;
         float neuralSpeed = (targetNeuralExposure < neuralExposure) ? 1.2 : 0.35;
         pupilExposure = adaptExposureState(
@@ -128,7 +127,7 @@ void main() {
         pupilExposure * neuralExposure,
         MIN_TOTAL_EXPOSURE,
         MAX_TOTAL_EXPOSURE);
-    div_avgExposure = 1.0 / max(avgExposure, 1e-20);
+    div_avgExposure = 1.0 / avgExposure;
 
     // --- Save camera matrices ---
     prevRaytracingCamPos = camPos;     // 光线追踪相机 (供下一帧时域 cameraDelta)

@@ -43,7 +43,7 @@ bool diffuseTemporalPlanePoint(vec2 pixel, vec3 currentPosition,
     if (abs(denominator) < 1e-6) return false;
 
     float rayDistance = dot(surfaceNormal, currentPosition) / denominator;
-    if (!(rayDistance > 0.0) || isnan(rayDistance) || isinf(rayDistance))
+    if (!(rayDistance > 0.0) || isinf(rayDistance))
         return false;
 
     historySpacePoint = rayDirection * rayDistance + cameraDelta;

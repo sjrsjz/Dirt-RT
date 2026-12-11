@@ -4,7 +4,7 @@
 // Exposure calibration and adaptation; statistics live in the compute pass.
 float applyExposureCurve(float x, float k) {
     if (k <= 0.0) return x;
-    return log(k + exp(x)) - log(1.0 + k);
+    return x + log((1.0 + k * exp(-x)) / (1.0 + k));
 }
 
 // 曝光曲线导数: f'(x) = e^x / (k + e^x) = 1 / (1 + k·e^(-x))

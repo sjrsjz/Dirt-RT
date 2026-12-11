@@ -25,7 +25,7 @@ void main() {
         ivec2 source = origin + BLOOM_BLUR_AXIS * i;
         bloomBlurTile[i] = all(greaterThanEqual(source, ivec2(0)))
                 && all(lessThan(source, coarseSize))
-            ? bloomSafeFloat(imageLoad(BLOOM_BLUR_INPUT, inputOrigin + source).rgb) : vec3(0.0);
+            ? imageLoad(BLOOM_BLUR_INPUT, inputOrigin + source).rgb : vec3(0.0);
     }
     // barrier() includes visibility of shared writes; no second memory fence.
     barrier();
@@ -60,5 +60,5 @@ void main() {
         sum += pair * w;
     }
     imageStore(BLOOM_BLUR_OUTPUT, outputOrigin + coord,
-        vec4(bloomSafeFloat(sum / weightSum), 1.0));
+        vec4(sum / weightSum, 1.0));
 }

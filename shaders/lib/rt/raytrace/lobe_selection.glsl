@@ -12,7 +12,7 @@ LobeProbs computeLobeProbs(material surf, vec3 rd_i, vec3 macroNormal, float rs)
     // Lobe selection must be independent of the subsequently sampled GGX
     // half-vector. This gives the continuation strategy a well-defined PDF
     // that can be evaluated for an arbitrary NEE direction.
-    float macroF = clamp(fresnel(-rd_i, macroNormal, rs), 0.0, 1.0);
+    float macroF = fresnel(-rd_i, macroNormal, rs);
     vec4 rC = reflectanceColor(surf.Cs, dot(rd_i, macroNormal));
 
     float transmissionSelector = clamp(surf.S.y, 0.0, 1.0);
@@ -57,11 +57,10 @@ LobeProbs computeLobeProbs(material surf, vec3 rd_i, vec3 macroNormal, float rs)
     // absorption probabilities. In particular, a metal has Cd == 0 and must
     // never spend samples on a zero-valued diffuse branch.
     float interfaceEnergy = clamp(luma(roughInterfaceImportance), 0.0, 1.0);
-    float diffuseBaseEnergy = max(luma(max(surf.Cd, vec3(0.0))), 0.0);
+    float diffuseBaseEnergy = luma(max(surf.Cd, vec3(0.0)));
     vec3 transmissionColor = evaluateTransmissionAlbedo(surf);
-    float transmissionEnergy = max(luma(max(transmissionColor,
-        vec3(0.0))), 0.0);
-    float remainingEnergy = max(1.0 - interfaceEnergy, 0.0);
+    float transmissionEnergy = luma(max(transmissionColor, vec3(0.0)));
+    float remainingEnergy = 1.0 - interfaceEnergy;
     float specImportance = interfaceEnergy;
     float refrImportance = remainingEnergy * transmissionSelector
         * transmissionEnergy;

@@ -45,8 +45,7 @@ void main() {
         writeDiffuseLightRTSky(p);
         invalidatePreparedDiffuseHistory(p, uint(frame_id));
     } else {
-        writeDiffuseSurface(p, normal, normal, diffuseDistance, vec3(1.0), r,
-            vec3(0.0), surfaceMotionValid);
+        writeDiffuseSurface(p, normal, diffuseDistance);
         float diffuseEnergy = halfWeightTap ? 2.0 * energy : energy;
         writeDiffuseLightRT(p, MaxEntEncoding(vec4(0, 0, 0.5, 1) * diffuseEnergy,
             vec2(0.125, -0.0625) * diffuseEnergy), diffuseEnergy);

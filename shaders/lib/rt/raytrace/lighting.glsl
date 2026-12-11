@@ -165,8 +165,8 @@ bool loadSecondaryRadianceCache(
     if (!isRadianceCacheSampleInBounds(voxelCoord)) return false;
 
     RadianceCacheAddress address = findRadianceCacheAddress(samplePosition);
-    if (!radianceCacheAddressHasHistory(address, cam.frameId)) return false;
-    cache = loadRadianceCachePlanes(
+    if (!radianceCacheResolvedPoolAddressHasHistory(address, cam.frameId)) return false;
+    cache = loadRadianceCachePlanesResolved(
             address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
     return radianceCacheValueValid(cache);
 }
