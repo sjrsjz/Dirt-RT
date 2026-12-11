@@ -57,8 +57,12 @@ void recordFirstBounceGBuffer(
     fb.roughness = surf.R.x;
     fb.absorption = currentAbsorption;
 
+    #if DEBUG_VIEW == DEBUG_VIEW_MATERIAL_SPECULAR_ALBEDO
     fb.specularAlbedo = evaluateSpecularAlbedo(
             surf, rd_i, macroNormal, n_i / max(n_o, 1e-5));
+    #else
+    fb.specularAlbedo = vec3(0.0);
+    #endif
     float transmissionSelector = clamp(surf.S.y, 0.0, 1.0);
     vec3 nonSpecularAlbedo = evaluateNonSpecularAlbedo(surf, rd_i, macroNormal);
     fb.diffuseAlbedo = nonSpecularAlbedo * (1.0 - transmissionSelector);

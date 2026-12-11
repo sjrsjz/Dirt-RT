@@ -53,10 +53,35 @@ void writePSRResolve(uvec2 xy, PSRResolveData p) {
         0u);
 }
 
+void writePSRResolveInvalid(uvec2 xy) {
+    // Clearing REFR_N_META zeroes endpointValid, environment, screenCandidate
+    // and aerialRadiance; readPSRResolve skips the other three planes when
+    // flags == 0.
+    refractBuffer.data[addr(REFR_N_META, xy)] = uvec4(0u);
+}
+
 PSRResolveData readPSRResolve(uvec2 xy) {
+    uvec4 metadata = refractBuffer.data[addr(REFR_N_META, xy)];
+    PSRResolveData p;
+    p.aerialRadiance = vec3(unpackHalf2x16(metadata.z), unpackHalf2x16(metadata.w).x);
+    p.endpointValid = (metadata.x & 1u) != 0u;
+    p.environment = (metadata.x & 2u) != 0u;
+    p.screenCandidate = (metadata.x & 4u) != 0u;
+    p.pathRoughness = uintBitsToFloat(metadata.y);
+    if (!p.endpointValid && !p.environment) {
+        p.endpointRelative = vec3(0.0);
+        p.refractedDirection = vec3(0.0, 0.0, -1.0);
+        p.geometryNormal = vec3(0.0, 1.0, 0.0);
+        p.macroNormal = vec3(0.0, 1.0, 0.0);
+        p.diffuseAlbedo = vec3(0.0);
+        p.roughness = 1.0;
+        p.transmittance = vec3(1.0);
+        p.surfaceLight = vec3(0.0);
+        return p;
+    }
+
     uvec4 endpoint = refractBuffer.data[addr(REFR_N_ENDPOINT, xy)];
     uvec4 surface = refractBuffer.data[addr(REFR_N_SURFACE, xy)];
-    uvec4 metadata = refractBuffer.data[addr(REFR_N_META, xy)];
     uvec4 transport = refractBuffer.data[addr(REFR_N_TRANSPORT, xy)];
     vec2 albedoRG = unpackHalf2x16(surface.z);
     vec2 albedoBRoughness = unpackHalf2x16(surface.w);
@@ -64,20 +89,14 @@ PSRResolveData readPSRResolve(uvec2 xy) {
     vec2 transBLightR = unpackHalf2x16(transport.y);
     vec2 lightGB = unpackHalf2x16(transport.z);
 
-    PSRResolveData p;
     p.endpointRelative = uintBitsToFloat(endpoint.xyz);
     p.refractedDirection = decodeNormalU(endpoint.w);
     p.geometryNormal = decodeNormalU(surface.x);
     p.macroNormal = decodeNormalU(surface.y);
     p.diffuseAlbedo = max(vec3(albedoRG, albedoBRoughness.x), vec3(0.0));
     p.roughness = clamp(albedoBRoughness.y, 0.0, 1.0);
-    p.pathRoughness = uintBitsToFloat(metadata.y);
     p.transmittance = max(vec3(transRG, transBLightR.x), vec3(0.0));
     p.surfaceLight = max(vec3(transBLightR.y, lightGB), vec3(0.0));
-    p.aerialRadiance = vec3(unpackHalf2x16(metadata.z), unpackHalf2x16(metadata.w).x);
-    p.endpointValid = (metadata.x & 1u) != 0u;
-    p.environment = (metadata.x & 2u) != 0u;
-    p.screenCandidate = (metadata.x & 4u) != 0u;
     return p;
 }
 

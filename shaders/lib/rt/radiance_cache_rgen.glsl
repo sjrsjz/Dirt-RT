@@ -173,8 +173,7 @@ vec3 evaluateRadianceCacheHit(SurfaceRayPayload hit, vec3 rayOrigin, vec3 rayDir
             0,
             vec3(1.0),
             0.0,
-            vec4(0.0),
-            vec3(0.0)
+            false
         );
 
     // 对齐现有首段合成语义：介质透射作用于表面项，段内介质发射单独加入。
@@ -247,6 +246,6 @@ void main() {
     result.maxent = radiance_to_rgb_maxent(radiance, rayDirection);
     result.W = 1.0;
     result.M = 1.0;
-    storeRadianceCachePlanes(
+    storeRadianceCachePlanesResolved(
         poolAddress, RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1, result);
 }

@@ -126,35 +126,53 @@ Material evaluateMaterial(SurfaceRayPayload hit, SurfaceGeometry surface,
     mat3 tbn = mat3(tangent, cross(tangent, normal) * surface.bitangentSign, normal);
     RtTextureFootprint footprint = surfaceTextureFootprint(hit, surface, rayOrigin, direction,
         tangent, bounce);
+    #if defined(RADIANCE_CACHE_TRACE)
+    const int maxAnisoTaps = 1;
+    #else
+    int maxAnisoTaps = bounce == 0u ? 8 : (bounce == 1u ? 2 : 1);
+    #endif
     vec4 albedo, specular, mappedNormal;
     if (surface.entityTexture >= 0) {
         int index = surface.entityTexture;
         ivec2 size = textureSize(entityTextures[nonuniformEXT(index)], 0);
-        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, false);
+        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas,
+            footprint, false, maxAnisoTaps);
         albedo = rtSampleAnisotropic(entityTextures[nonuniformEXT(index)], surface.uv,
             surface.atlas, size, filterValue, false);
         specular = vec4(0.0, 0.04, 0.0, 1.0);
         mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
-        #if RT_ENTITY_PBR
+        #if RT_ENTITY_PBR && !defined(RADIANCE_CACHE_TRACE)
         rtSampleEntityPbr(uint(index), surface.uv, surface.atlas, footprint, size,
             filterValue, mappedNormal, specular);
         #endif
     } else {
         ivec2 size = textureSize(blockTex, 0);
-        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, true);
+        RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas,
+            footprint, true, maxAnisoTaps);
         vec2 uv = surface.uv;
-        #if POM_ENABLED == 1 && DEBUG_RT_FORCE_GEOMETRY_NORMAL == 0
+        bool pomSideWall = false;
+        vec2 pomSideNormalXY = vec2(0.0);
+        #if POM_ENABLED == 1 && DEBUG_RT_FORCE_GEOMETRY_NORMAL == 0 && !defined(RADIANCE_CACHE_TRACE)
         if (bounce == 0u) {
             vec2 local = (uv - surface.atlas.xy) / surface.atlas.zw;
-            uv = computeParallaxUV(blockTexNormal, local, surface.atlas, direction, tbn, filterValue.lod);
+            uv = computeParallaxUV(blockTexNormal, local, surface.atlas, direction, tbn,
+                filterValue.lod, pomSideWall, pomSideNormalXY);
         }
         #endif
         albedo = rtSampleAnisotropic(blockTex, uv, surface.atlas, size, filterValue, true);
+        #if defined(RADIANCE_CACHE_TRACE)
+        // Voxel radiance-cache probes only need diffuse albedo, emission, and macro orientation.
+        specular = rtFetchAtlasSemanticTexel(blockTexSpecular, uv, surface.atlas, size);
+        mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
+        #else
         specular = rtSampleLabPbrSpecular(blockTexSpecular, uv, surface.atlas, size, filterValue);
         #if DEBUG_RT_FORCE_GEOMETRY_NORMAL == 1
         mappedNormal = vec4(0.5, 0.5, 1.0, 1.0);
         #else
-        mappedNormal = rtSampleAnisotropic(blockTexNormal, uv, surface.atlas, size, filterValue, true);
+        mappedNormal = pomSideWall
+            ? vec4(pomSideNormalXY * 0.5 + 0.5, 1.0, 1.0)
+            : rtSampleAnisotropic(blockTexNormal, uv, surface.atlas, size, filterValue, true);
+        #endif
         #endif
     }
 

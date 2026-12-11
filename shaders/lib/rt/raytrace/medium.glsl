@@ -17,7 +17,7 @@ vec3 outsideMediumTransmittance(float t, float originY, float directionY) {
 
 MediumResult evalMedium(float t, vec3 rd_i, float ro_i_y, bool inside,
     int mediumBlockID, vec3 mediumTint, float mediumExtinctionWeight,
-    vec4 fogColor, vec3 globalEmission) {
+    bool inLava) {
     MediumResult m;
     if (inside) {
         if (mediumBlockID == BLOCK_WATER
@@ -28,10 +28,12 @@ MediumResult evalMedium(float t, vec3 rd_i, float ro_i_y, bool inside,
             m.emission = vec3(0.0);
         } else {
             // Non-block camera media (currently lava) retain their emissive
-            // fog model.
-            m.absorption = exp2(-t * fogColor.yzw * LOG2_E);
+            // fog model without holding 7 floats live across traceRayEXT.
+            vec3 fogExtinction = inLava ? vec3(0.25, 0.375, 0.5) : vec3(0.325, 0.295, 0.3);
+            vec3 fogEmission = inLava ? vec3(10.0, 2.5, 0.5) : vec3(0.0);
+            m.absorption = exp2(-t * fogExtinction * LOG2_E);
             m.emission = (1.0 - m.absorption)
-                / (fogColor.yzw + 1e-5) * globalEmission;
+                / (fogExtinction + 1e-5) * fogEmission;
         }
     } else {
         m.absorption = outsideMediumTransmittance(t, ro_i_y, rd_i.y);
@@ -41,7 +43,7 @@ MediumResult evalMedium(float t, vec3 rd_i, float ro_i_y, bool inside,
 }
 
 MediumResult evalCameraMedium(float t, vec3 direction, float worldY, bool inside,
-        int mediumBlockID, vec4 fogColor, vec3 globalEmission) {
+        int mediumBlockID, bool inLava) {
 #ifdef ATMOSPHERE_LUT
     if (!inside && useAtmosphereLut) {
         AtmosphereAerial aerial = sampleCameraAtmosphere(worldY, direction, t);
@@ -49,7 +51,7 @@ MediumResult evalCameraMedium(float t, vec3 direction, float worldY, bool inside
     }
 #endif
     return evalMedium(t, direction, worldY, inside,
-        mediumBlockID, vec3(1.0), 0.0, fogColor, globalEmission);
+        mediumBlockID, vec3(1.0), 0.0, inLava);
 }
 
 #endif // DIRT_RT_LIB_RT_RAYTRACE_MEDIUM_GLSL

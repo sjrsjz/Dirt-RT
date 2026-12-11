@@ -92,27 +92,40 @@ float rtEntitySafeLod(ivec2 baseTextureSize, vec4 atlas) {
 // grazing-angle blur. Split the long axis into up to eight isotropic samples,
 // each evaluated at the short-axis mip.
 RtTextureFilter rtPrepareTextureFilter(ivec2 baseTextureSize, vec4 atlas,
-        RtTextureFootprint footprint, bool wrapWithinAtlasBox) {
-    const int MAX_TAPS = 8;
+        RtTextureFootprint footprint, bool wrapWithinAtlasBox, int maxTaps) {
     vec2 texelX = footprint.dx * vec2(baseTextureSize);
     vec2 texelY = footprint.dy * vec2(baseTextureSize);
+    float normSqX = dot(texelX, texelX);
+    float normSqY = dot(texelY, texelY);
     // The Frobenius norm bounds the major axis. Here the full ellipse would
     // always select one sample at mip 0.
-    if (dot(texelX, texelX) + dot(texelY, texelY) <= 1.0)
+    if (normSqX + normSqY <= 1.0)
         return RtTextureFilter(vec2(0.0), 0.0, 1);
+
+    float maxLod = wrapWithinAtlasBox
+        ? rtMaxSpriteLod(baseTextureSize, atlas)
+        : rtEntitySafeLod(baseTextureSize, atlas);
+    if (maxTaps <= 1) {
+        float isoTexels = sqrt(max(max(normSqX, normSqY), 1.0));
+        return RtTextureFilter(vec2(0.0), clamp(log2(isoTexels), 0.0, maxLod), 1);
+    }
+
     RtTextureEllipse ellipse = rtTextureEllipse(baseTextureSize,
         footprint.dx, footprint.dy);
     float minorLength = max(ellipse.minorTexels, 1.0);
     RtTextureFilter filterValue;
     filterValue.axis = ellipse.majorUv;
-    filterValue.taps = int(ceil(clamp(ellipse.majorTexels / minorLength, 1.0, float(MAX_TAPS))));
-    // If the ellipse exceeds MAX_TAPS:1, raise the per-tap mip so the long
+    filterValue.taps = int(ceil(clamp(ellipse.majorTexels / minorLength, 1.0, float(maxTaps))));
+    // If the ellipse exceeds maxTaps:1, raise the per-tap mip so the long
     // direction remains band-limited instead of aliasing.
     float perTapLength = max(minorLength, ellipse.majorTexels / float(filterValue.taps));
-    filterValue.lod = clamp(log2(perTapLength), 0.0, rtMaxSpriteLod(baseTextureSize, atlas));
-    if (!wrapWithinAtlasBox)
-        filterValue.lod = min(filterValue.lod, rtEntitySafeLod(baseTextureSize, atlas));
+    filterValue.lod = clamp(log2(perTapLength), 0.0, maxLod);
     return filterValue;
+}
+
+RtTextureFilter rtPrepareTextureFilter(ivec2 baseTextureSize, vec4 atlas,
+        RtTextureFootprint footprint, bool wrapWithinAtlasBox) {
+    return rtPrepareTextureFilter(baseTextureSize, atlas, footprint, wrapWithinAtlasBox, 8);
 }
 
 vec4 rtEntityFilterBounds(ivec2 baseTextureSize, vec4 atlas, float lod) {
@@ -187,11 +200,14 @@ vec4 rtResolveLabPbrSpecular(float filteredSmoothness, vec4 semantic) {
 
 vec4 rtSampleLabPbrSpecular(sampler2D textureSampler, vec2 uv,
         vec4 atlas, ivec2 baseTextureSize, RtTextureFilter filterValue) {
-    vec4 filtered = rtSampleAnisotropic(textureSampler, uv, atlas,
-        baseTextureSize, filterValue, true);
+    // Check semantic endpoint first so mirror texels skip anisotropic specular taps.
     vec4 semantic = rtFetchAtlasSemanticTexel(
         textureSampler, uv, atlas, baseTextureSize);
-    return rtResolveLabPbrSpecular(filtered.r, semantic);
+    if (semantic.r > (253.5 / 255.0))
+        return vec4(1.0, semantic.gba);
+    vec4 filtered = rtSampleAnisotropic(textureSampler, uv, atlas,
+        baseTextureSize, filterValue, true);
+    return vec4(filtered.r, semantic.gba);
 }
 
 vec3 rtCameraRayDirection(vec2 pixel, vec2 launchSize,

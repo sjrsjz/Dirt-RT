@@ -258,12 +258,10 @@ bool radianceCacheShouldUpdate(ivec3 worldVoxel, uint frameStamp) {
 #else
     uint phaseMask = uint(RADIANCE_CACHE_UPDATE_PERIOD - 1);
     ivec3 worldBrick = radianceCacheWorldBrick(worldVoxel);
-    uint localIndex = radianceCacheLocalIndex(worldVoxel, worldBrick);
-    // A reversible bit mix distributes every axis across phases while keeping
-    // exactly 64 / period updates in each brick. The brick hash rotates the
-    // phase spatially, avoiding coherent world-space update planes.
-    uint localPhase = localIndex ^ (localIndex >> 2u) ^ (localIndex >> 4u);
-    uint phase = (localPhase + radianceCacheHash(worldBrick)) & phaseMask;
+    // Schedule at brick granularity (64 contiguous threads = 2 NVIDIA warps /
+    // 1 AMD wavefront) so every warp either runs at 100% SIMD occupancy or
+    // exits immediately, while the brick hash still randomizes phases spatially.
+    uint phase = radianceCacheHash(worldBrick) & phaseMask;
     return phase == (frameStamp & phaseMask);
 #endif
 }

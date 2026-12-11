@@ -29,15 +29,16 @@ vec3 evaluateTerrainEmitter(SurfaceRayPayload hit, SurfaceGeometry surface,
     vec3 normal = surface.normal;
     vec3 tangent = normalize(surface.tangent - normal * dot(normal, surface.tangent));
     RtTextureFootprint footprint = surfaceTextureFootprint(hit, surface, origin, direction, tangent, 1u);
-    RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, true);
-    vec3 albedo = rtSampleAnisotropic(blockTex, surface.uv, surface.atlas, size, filterValue, true).rgb;
-    return pow(albedo * surface.tint, vec3(2.2)) * emission;
+    RtTextureFilter filterValue = rtPrepareTextureFilter(size, surface.atlas, footprint, true, 1);
+    vec4 albedoSample = rtSampleAnisotropic(blockTex, surface.uv, surface.atlas, size, filterValue, true);
+    if (albedoSample.a < 0.1) return vec3(0.0);
+    return pow(albedoSample.rgb * surface.tint, vec3(2.2)) * emission;
 }
 
 bool sampleTerrainLightCandidate(vec3 origin, vec3 geometricNormal, vec3 samplingNormal,
     out VltLightSample light, out vec3 wi, out float distance) {
     vec3 xi = vec3(getRandom(), getRandom(), getRandom());
-    if (!vltSampleTerrainLight(origin, xi, light) || isinf(light.pdf)) return false;
+    if (!vltSampleTerrainLight(origin, geometricNormal, xi, light) || isinf(light.pdf)) return false;
 
     vec3 offset = light.position - origin;
     distance = length(offset);
@@ -48,25 +49,28 @@ bool sampleTerrainLightCandidate(vec3 origin, vec3 geometricNormal, vec3 samplin
 
 bool traceTerrainLight(vec3 origin, VltLightSample light, vec3 wi, float distance,
     bool inWater, out vec3 radiance) {
-    // Match the BSDF continuation's first-hit visibility, including cutouts.
-    // Transmission through another surface is a separate path vertex.
+    // Match the BSDF continuation's first-hit visibility (group 0 stops on
+    // opaque, cutouts, and transmissive surfaces), but terminate on the first
+    // occluder before the emitter and skip the closest-hit shader.
     float tolerance = max(0.002, distance * 2e-6);
+    float shadowTMax = distance - tolerance;
+    if (shadowTMax <= 0.0) return false;
+
     float coneWidth = rtCurrentConeWidth;
-    SurfaceRayPayload hit = traceSurfaceRay(origin, wi, 0.0,
-        min(distance + tolerance, RT_MAX_TRACE_DISTANCE), false);
-    float emitterConeWidth = rtCurrentConeWidth;
-    rtCurrentConeWidth = coneWidth;
-    float t = hit.distance;
-    if (t < 0.0 || abs(t - distance) > tolerance) return false;
+    surfaceRay.barycentrics = packSurfaceTraceCone(coneWidth, rtCurrentConeSpread, false);
+    surfaceRay.distance = 0.0;
+    const uint shadowFlags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT;
+    traceRayEXT(acc, shadowFlags, 0xFF, 0, 0, 0, origin, 0.0, wi, shadowTMax, 6);
+    if (surfaceRay.distance >= 0.0) return false;
 
-    if (hit.geometry != light.geometry || (hit.primitive >> 1u) != (light.primitive >> 1u)) return false;
-
-    rtCurrentConeWidth = emitterConeWidth;
+    SurfaceRayPayload hit = SurfaceRayPayload(light.barycentrics, distance,
+        light.geometry, light.primitive);
+    rtCurrentConeWidth = fma(distance, rtCurrentConeSpread, coneWidth);
     SurfaceGeometry surface = loadSurfaceGeometry(hit);
     vec3 emission = evaluateTerrainEmitter(hit, surface, origin, wi);
     rtCurrentConeWidth = coneWidth;
-    vec3 transmittance = inWater ? waterVolumeTransmittance(t)
-        : outsideMediumTransmittance(t, origin.y, wi.y);
+    vec3 transmittance = inWater ? waterVolumeTransmittance(distance)
+        : outsideMediumTransmittance(distance, origin.y, wi.y);
     radiance = emission * transmittance;
     return any(greaterThan(radiance, vec3(0.0))) && !any(isnan(radiance)) && !any(isinf(radiance));
 }
@@ -123,7 +127,7 @@ float terrainLightHitPdf(vec3 origin, vec3 hit, float distance, vec3 wi,
     vec3 geometricNormal, vec3 samplingNormal, SurfaceRayPayload intersection) {
     if (!terrainLightInRange(distance)
             || !terrainLightInHemisphere(wi, geometricNormal, samplingNormal)) return 0.0;
-    float pdf = vltTerrainLightPdf(origin, hit, intersection.geometry, intersection.primitive);
+    float pdf = vltTerrainLightPdf(origin, geometricNormal, hit, intersection.geometry, intersection.primitive);
     return (pdf > 0.0 && !isinf(pdf)) ? pdf : 0.0;
 }
 

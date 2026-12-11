@@ -98,6 +98,16 @@ float rtCurrentConeSpread = 0.0;
 // material decoding: all of those are dead work when ray0 reported a miss.
 bool clearSkyContinuation(uvec2 pixel) {
     float primaryDistance = readPrimaryDistance(pixel);
+    #if defined(FIRST_LOBE_REFRACTION)
+    // Skip ~90% opaque pixels before camera-ray, RNG, sky, and full G-buffer
+    // work; writing only REFR_N_META cuts opaque-pixel write bandwidth by 4x.
+    if (primaryDistance < -0.5
+            || unpackHalf2x16(geomBuffer.data[addr(GEO_N_PRIMARY_MAT, pixel)].w).y <= 1e-4) {
+        writePSRResolveInvalid(pixel);
+        return true;
+    }
+    return false;
+    #else
     if (primaryDistance >= -0.5) return false;
 
     #if defined(FIRST_LOBE_DIFFUSE)
@@ -106,13 +116,9 @@ bool clearSkyContinuation(uvec2 pixel) {
     invalidatePreparedDiffuseHistory(pixel, cam.frameId);
     #elif defined(FIRST_LOBE_REFLECTION)
     reflectBuffer.data[addr(SPEC_N_LIGHT, pixel)] = uvec4(0u);
-    #else
-    refractBuffer.data[addr(REFR_N_ENDPOINT, pixel)] = uvec4(0u);
-    refractBuffer.data[addr(REFR_N_SURFACE, pixel)] = uvec4(0u);
-    refractBuffer.data[addr(REFR_N_META, pixel)] = uvec4(0u);
-    refractBuffer.data[addr(REFR_N_TRANSPORT, pixel)] = uvec4(0u);
     #endif
     return true;
+    #endif
 }
 #endif
 

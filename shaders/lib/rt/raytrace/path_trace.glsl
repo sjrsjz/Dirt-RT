@@ -34,9 +34,14 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     int activeMediumBlockID = isEyeInWater == 1u ? BLOCK_WATER : 0;
     vec3 activeMediumTint = vec3(1.0);
     float activeMediumExtinctionWeight = 0.0;
-    vec4 fogColor = isEyeInWater == 2u
-        ? vec4(0.0, 0.05, 0.075, 0.1) * 5.0 : vec4(0.0, 0.325, 0.295, 0.3);
-    vec3 globalEmission = isEyeInWater == 2u ? vec3(1.0, 0.25, 0.05) * 10.0 : vec3(0.0);
+    bool sunAboveHorizon = true;
+    #ifdef ATMOSPHERE_LUT
+    if (useAtmosphereLut) {
+        // Conservatively account for sun disc radius and bounce altitude so
+        // night frames skip sun NEE setup before RNG/tangent-frame work.
+        sunAboveHorizon = (-lightDir.y) >= atmosphereHorizon(atmosphereAltitude(max(ro.y + 64.0, 0.0))) - 0.02;
+    }
+    #endif
 
     vec3 ro_i, rd_i, throughput;
     vec3 L_indirect = vec3(0.0);
@@ -138,7 +143,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
 
         // Direct lighting needs the proposal PDFs, but no sampled outgoing ray.
         lastNeeCompatible = !isDarkened && canSampleSun;
-        if (lastNeeCompatible) {
+        if (lastNeeCompatible && sunAboveHorizon) {
             vec3 sunWi, sunLi;
             float lightPdf;
             vec3 shadingNormal = macroNormal;
@@ -294,7 +299,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             // --- Medium ---
             MediumResult medium = evalMedium(t2, rd_i, ro_i.y, inside,
                 activeMediumBlockID, activeMediumTint,
-                activeMediumExtinctionWeight, fogColor, globalEmission);
+                activeMediumExtinctionWeight, isEyeInWater == 2u);
             // Segment emission is accumulated before applying this segment's
             // transmittance.  Surface terms and all following bounces use the
             // attenuated throughput.
@@ -357,7 +362,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             bool hasDiffuseSunNee = lobes.P_diff > 1e-8 && !cachedDiffuse;
             bool hasSpecularSunNee = lobes.P_spec > 1e-8
                     && !isDeltaSpecular(surf.R.x);
-            if (!isDarkened && (hasDiffuseSunNee || hasSpecularSunNee)) {
+            if (!isDarkened && sunAboveHorizon && (hasDiffuseSunNee || hasSpecularSunNee)) {
                 vec3 sunWi, sunLi;
                 float lightPdf;
                 vec3 sunL = vec3(0.0);
