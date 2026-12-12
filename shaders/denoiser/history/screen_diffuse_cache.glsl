@@ -18,8 +18,8 @@ bool readScreenDiffuseCache(vec3 positionInHistory, vec3 geometryNormal,
             || projected.z > 1.0)
         return false;
 
-    // The RT grid uses integer pixel coordinates. Use its previous jittered camera.
-    vec2 position = projected.xy * vec2(resolution_global);
+    // Pixel centers sit at (pixel + 0.5) / resolution; subtract 0.5 for texelFetch bilinear.
+    vec2 position = projected.xy * vec2(resolution_global) - 0.5;
     ivec2 base = ivec2(floor(position));
     vec2 fraction = fract(position);
     vec2 pitch = (2.0 * clip.w)
@@ -30,7 +30,8 @@ bool readScreenDiffuseCache(vec3 positionInHistory, vec3 geometryNormal,
     for (int i = 0; i < 4; ++i) {
         ivec2 offset = ivec2(i & 1, i >> 1);
         ivec2 tap = base + offset;
-        if (any(greaterThanEqual(tap, ivec2(resolution_global)))) continue;
+        if (any(lessThan(tap, ivec2(0)))
+                || any(greaterThanEqual(tap, ivec2(resolution_global)))) continue;
         vec2 bilinear = mix(1.0 - fraction, fraction, vec2(offset));
         float weight = bilinear.x * bilinear.y;
         if (weight <= 0.0) continue;

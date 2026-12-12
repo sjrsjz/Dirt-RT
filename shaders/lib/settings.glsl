@@ -21,7 +21,7 @@
 // -- Ray Tracing --
 #define RAY_BOUNCES 5 // Max ray bounces before termination. Higher = better image quality, lower FPS. [2 3 4 5 6 7]
 #define TERRAIN_LIGHT_BVH // Importance sample emissive terrain for primary diffuse and eligible reflected hits (requires Vulkanite LightBVH).
-#define TERRAIN_DI_RIS_CANDIDATES 4 // Primary diffuse LightBVH proposals per shadow ray. 0 disables primary terrain NEE, 1 selects ordinary NEE. [0 1 2 3 4 6 8]
+#define TERRAIN_DI_RIS_CANDIDATES 4 // Primary diffuse and reflection proposals per shadow ray. 0 disables only primary terrain NEE. [0 1 2 3 4 6 8]
 #define TERRAIN_DI_RIS_STRENGTH 1.0 // Strength of the reprojected denoised lobe when scoring terrain-light proposals. [0.0 0.1 0.25 0.5 0.75 1.0]
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
 #define SPECULAR_PATH_GUIDING_STRENGTH 0.5 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
@@ -51,17 +51,15 @@
 
 // -- Sparse Radiance Cache --
 #define RADIANCE_CACHE_SCREEN_L1 1 // Reuse previous diffuse surface moments at the first secondary hit of diffuse and reflection paths in EON mode. [0 1]
+#define RADIANCE_CACHE_TERRAIN_NEE 1 // Explicit block-light sampling at L2 termination and probe hits. 0 keeps emissive hits in the probes instead. [0 1]
 #define RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME 128 // Maximum new physical bricks admitted per frame. Lower values reduce allocation spikes but fill the cache more slowly. [32 64 128 256 512]
 #define RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS 2 // Distance-bucket advantage for resident bricks. Higher values reduce camera-motion churn but retain old bricks longer. [0 1 2 3 4 6 8]
 #define RADIANCE_CACHE_MARK_TILE_SIZE 8 // One screen sample per NxN tile submits geometry requests. Lower values improve coverage but increase request atomics. [4 8 16]
 #define RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD 0.35 // PSR-style cascaded roughness required before a secondary specular lobe may terminate into the cache. Lower values are faster; higher values preserve sharper reflections. [0.15 0.2 0.25 0.3 0.35 0.4 0.5 0.6 0.8]
 #define RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE 3 // First path bounce at which a diffuse lobe may terminate into the world-space L2 cache. Higher values reduce voxel artifacts but trace more rays. [2 3 4 5 6]
 #define VOXEL_SIZE 1.0 // Radiance-cache voxel size in world units. Lower values increase spatial precision at the cost of memory and fill rate. [0.5 0.75 1.0 1.5 2.0]
-#define RADIANCE_CACHE_MAX_HIST 32.0 // Maximum effective sample count M retained by each cache voxel's temporal RIS reservoir. Higher values reuse bright samples longer; lower values respond faster to lighting changes. [4.0 8.0 16.0 24.0 32.0 48.0 64.0 96.0 128.0]
-#define RADIANCE_CACHE_FILTER_MAX_HIST 16.0 // Temporal sample count used to accumulate the cache's directional MaxEnt moments. Higher values reduce variance; lower values react faster and ghost less. [1.0 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
+#define RADIANCE_CACHE_FILTER_MAX_HIST 16.0 // Steady-state Kish effective sample count (N_eff) for cache temporal EMA. Higher values reduce variance; lower values react faster and ghost less. [1.0 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
 #define RADIANCE_CACHE_UPDATE_PERIOD 4 // Existing cache voxels update once per N frames; newly allocated bricks are fully initialized immediately. [1 2 4 8 16]
-#define RADIANCE_CACHE_RIS_GUIDING_STRENGTH 0.35 // Fraction of the cache probe's guided probability assigned to a directionally consistent temporal RIS proposal. [0.0 0.1 0.2 0.25 0.35 0.5 0.65 0.75 1.0]
-#define RADIANCE_CACHE_RIS_GUIDING_KAPPA 0.75 // Concentration of the finite-width RIS proposal lobe. Higher values focus more tightly around the selected direction. [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.95]
 
 #include "/denoiser/settings.glsl"
 
@@ -85,11 +83,12 @@
 #define VPROJDIST_SKY 60000.0 // Virtual projected distance assigned to sky hits (m). Used by specular/refraction denoiser to tag infinity. [5000.0 10000.0 25000.0 50000.0 60000.0 100000.0 250000.0]
 
 // -- Debug --
+#define DEBUG_TERRAIN_DI 0 // Block-light timing tests. 1 substitutes white emitters, 2 also skips visibility. [0 1 2]
 #ifndef DEBUG_RT_FORCE_GEOMETRY_NORMAL
 #define DEBUG_RT_FORCE_GEOMETRY_NORMAL 0 // Use face-forward geometry normals for all RT material evaluations and bypass RT POM. Raster G-buffer materials are unchanged. [0 1]
 #endif
 #ifndef DEBUG_VIEW
-#define DEBUG_VIEW 0 // Categorized debug output mode. IDs are declared in /lib/debug/view_ids.glsl. [0 1 2 3 4 5 6 7 10 11 12 13 20 21 22 23 24 25 26 27 28 30 31 32 33 34 35 36 37 38 39 40 41 42 43 50 51 52 53 54 55 60 61 62]
+#define DEBUG_VIEW 0 // Categorized debug output mode. IDs are declared in /lib/debug/view_ids.glsl. [0 1 2 3 4 5 6 7 10 11 12 13 20 21 22 23 24 25 26 27 28 30 31 32 33 34 35 36 37 38 39 40 41 42 43 50 51 52 54 55 60 61 62 70 71]
 #endif
 
 /*

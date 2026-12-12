@@ -31,19 +31,31 @@ void main() {
     vec3 axisX = normalize(cross(sun, arcNormal));
     vec3 axisY = cross(sun, axisX);
     vec2 solarCamera = vec2(dot(camPos, axisX), dot(camPos, axisY));
-    vec2 centerOffset = round(solarCamera / FOG_SHADOW_TEXEL) * FOG_SHADOW_TEXEL - solarCamera;
+
+    vec2 warpCenter;
+    vec4 warpX, warpY;
+    fogComputeStableShadowWarp(solarCamera, warpCenter, warpX, warpY);
+    vec2 centerOffset = warpCenter - solarCamera;
     if (header) {
-        fogShadowAtlas.projectX = vec4(axisX / FOG_SHADOW_DIAMETER, 0.5 - centerOffset.x / FOG_SHADOW_DIAMETER);
-        fogShadowAtlas.projectY = vec4(axisY / FOG_SHADOW_DIAMETER, 0.5 - centerOffset.y / FOG_SHADOW_DIAMETER);
+        fogShadowAtlas.projectX = vec4(axisX, -centerOffset.x);
+        fogShadowAtlas.projectY = vec4(axisY, -centerOffset.y);
         fogShadowAtlas.projectZ = vec4(-sun / FOG_SHADOW_TRACE_LENGTH, FOG_SHADOW_NEAR / FOG_SHADOW_TRACE_LENGTH);
+        fogShadowAtlas.warpX = warpX;
+        fogShadowAtlas.warpY = warpY;
+        fogShadowAtlas.warpCenter = warpCenter;
         fogShadowAtlas.frame = uvec2(uint(frame_id), FOG_SHADOW_READY);
     }
 
-    vec2 uv = (vec2(pixel) + 0.5) / float(FOG_SHADOW_WIDTH);
-    vec2 plane = (uv - 0.5) * FOG_SHADOW_DIAMETER + centerOffset;
-    vec3 relativeOrigin = plane.x * axisX + plane.y * axisY;
+    float invWidth = 1.0 / float(FOG_SHADOW_WIDTH);
+    vec2 uvCenter = (vec2(pixel) + 0.5) * invWidth;
+    vec2 plane = fogUnwarpCoord(uvCenter, warpX, warpY);
+    vec2 planeLo = fogUnwarpCoord(vec2(pixel) * invWidth, warpX, warpY);
+    vec2 planeHi = fogUnwarpCoord(vec2(pixel + 1) * invWidth, warpX, warpY);
+    float margin = max(planeHi.x - planeLo.x, planeHi.y - planeLo.y) + 0.05;
+    vec2 localPlane = plane + centerOffset;
+    vec3 relativeOrigin = localPlane.x * axisX + localPlane.y * axisY;
     float depth = 1.0;
-    if (fogShadowColumnInView(relativeOrigin, sun)) {
+    if (fogShadowColumnInView(relativeOrigin, sun, margin)) {
         vec3 origin = camPos + relativeOrigin + FOG_SHADOW_NEAR * sun;
         traceRayEXT(acc, gl_RayFlagsNoOpaqueEXT, 0xFF, 0, 0, 0, origin, 0.002,
             -sun, FOG_SHADOW_TRACE_LENGTH, 6);

@@ -40,7 +40,10 @@ layout(std430, set = 3, binding = 1) buffer FrameData {
     vec4 rtProjectionParams;
 #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
     uvec2 solarFogFrame;
+    uvec2 solarFogPrevFrame;
     uvec2 solarShadowImageFrame;
+    vec2 solarFogWarpCenter;
+    uvec2 solarFogWarpFrame;
 #endif
 };
 

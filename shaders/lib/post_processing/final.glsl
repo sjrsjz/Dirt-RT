@@ -17,20 +17,11 @@ uniform float HdrGamePaperWhiteBrightness;
 uniform float HdrUIBrightness;
 
 vec3 mapHdrSceneNits(vec3 exposed, float paperWhite, float peak) {
-    float luminance = max(dot(exposed, vec3(0.2126, 0.7152, 0.0722)), 0.0);
-    float shoulderInput = max(luminance, 1.0);
-    float headroom = peak - paperWhite;
-    float highlight = (shoulderInput - 1.0) * paperWhite;
-    // Keep diffuse white at paper white and roll brighter values toward peak.
-    float shoulderNits = min(peak, paperWhite + headroom * (highlight / max(headroom + highlight, 1e-6)));
-    float scale = shoulderNits / shoulderInput;
-    vec3 nits = exposed * scale;
-
-    // Reduce saturation at the display boundary while preserving luminance.
-    float lumaNits = luminance * scale;
-    float maxChannel = max(max(nits.r, nits.g), nits.b);
-    float chromaScale = clamp((peak - lumaNits) / max(maxChannel - lumaNits, 1e-6), 0.0, 1.0);
-    return mix(vec3(lumaNits), nits, chromaScale);
+    // Map scene exposure into peak-normalized units so midtones stay anchored
+    // to paperWhite (matching TonyMcMapface's near-unit low-end slope) while
+    // highlights compress to peak along TonyMcMapface's hue-preserving path.
+    float hdrScale = paperWhite / peak;
+    return clamp(TonyMcMapface_Tiny(exposed * hdrScale), vec3(0.0), vec3(1.0)) * peak;
 }
 
 vec3 encodeHdrScene(vec3 nits) {
@@ -65,7 +56,7 @@ void main() {
     float peak = max(HdrGamePeakBrightness, 1.0);
     float paperWhite = clamp(HdrGamePaperWhiteBrightness, 1.0, peak);
 #endif
-#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC
+#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC || DEBUG_VIEW == DEBUG_VIEW_VOLUME_FOG_DEPTH
     // Preserve the diagnostic scale with display white as the reference.
     #if defined(HDR_MOD_INSTALLED) && defined(HDR_ENABLED)
     fragColor = vec4(encodeHdrScene(clamp(scene, 0.0, 1.0) * paperWhite), 1.0);

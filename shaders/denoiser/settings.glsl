@@ -1,5 +1,5 @@
 // -- Moment denoiser --
-#define MOMENT_HISTORY_CAP 255 // Raw temporal precision cap for weighting. [1 2 4 8 16 32 64 128 255]
+#define MOMENT_HISTORY_CAP 4096 // Raw temporal precision cap for weighting. [1 2 4 8 16 32 64 128 256 1024 2048 4096]
 #define MOMENT_FAST_RESPONSE // Detect lighting changes on a 4x4 grid for both channels.
 #define MOMENT_DIFFUSE_LAMBDA 0.001 // Variance-normalized diffuse response. [0.0 0.00005 0.0001 0.00025 0.0005 0.001 0.0025 0.005 0.01 0.025 0.1]
 #define MOMENT_SPECULAR_LAMBDA 0.001 // Variance-normalized reflection response at all roughnesses. [0.0 0.00005 0.0001 0.00025 0.0005 0.001 0.0025 0.005 0.01 0.025 0.1 1.0 2.0]

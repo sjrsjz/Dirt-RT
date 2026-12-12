@@ -16,11 +16,8 @@
 #ifndef VOXEL_SIZE
 #define VOXEL_SIZE 1.0
 #endif
-#ifndef RADIANCE_CACHE_MAX_HIST
-#define RADIANCE_CACHE_MAX_HIST 32.0
-#endif
 #ifndef RADIANCE_CACHE_FILTER_MAX_HIST
-#define RADIANCE_CACHE_FILTER_MAX_HIST 8.0
+#define RADIANCE_CACHE_FILTER_MAX_HIST 16.0
 #endif
 #define RADIANCE_CACHE_BRICK_WORLD_SIZE (float(RADIANCE_CACHE_BRICK_SIZE) * VOXEL_SIZE)
 #define RADIANCE_CACHE_BRICKS_X (RADIANCE_CACHE_W / RADIANCE_CACHE_BRICK_SIZE)
@@ -73,15 +70,15 @@
 #define RC_MISSING_BUCKET_OFFSET (RC_DISTANCE_BUCKET_OFFSET + uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT))
 #define RC_VOXELS_PER_BRICK 64u
 #define RC_VEC4_WORDS 4u
-#define RC_PLANES_PER_VOXEL 6u
+#define RC_PLANES_PER_VOXEL 4u
 #define RC_PLANE_WORDS (RC_VOXELS_PER_BRICK * RC_VEC4_WORDS)
 #define RC_POOL_SLOT_WORDS (RC_PLANES_PER_VOXEL * RC_PLANE_WORDS)
 #define RC_POOL_DATA_OFFSET (RC_MISSING_BUCKET_OFFSET + uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT))
 #define RC_TOTAL_WORDS (RC_POOL_DATA_OFFSET + uint(RADIANCE_CACHE_POOL_CAPACITY) * RC_POOL_SLOT_WORDS)
 
-// P8 resets legacy tombstones and linked-LRU metadata before enabling
-// backward-shift deletion and CLOCK eviction.
-#define RC_MAGIC 0x52435038u
+// P9 drops the unused RIS history planes (6 -> 4 planes per voxel) and stores
+// Kish N_eff + per-voxel R2 update counter.
+#define RC_MAGIC 0x52435039u
 #define RC_INVALID_TOKEN 0xffffffffu
 #define RC_TOMBSTONE_TOKEN 0xfffffffeu
 #define RC_LOCKED_TOKEN 0xfffffffdu
@@ -93,22 +90,19 @@
 #define RC_META_KEY_Z 2u
 #define RC_META_MAP_INDEX 3u
 #define RC_META_TOKEN 4u
-#define RC_META_LRU_PREV 5u
+#define RC_META_REQUEST_SCRATCH 5u
 #define RC_META_LRU_NEXT 6u
 #define RC_META_BIRTH_FRAME 7u
 #define RC_META_PIN_FRAME 8u
 #define RC_PLANE_CURRENT_0 0u
 #define RC_PLANE_CURRENT_1 1u
-#define RC_PLANE_HISTORY_0 2u
-#define RC_PLANE_HISTORY_1 3u
-#define RC_PLANE_FILTERED_0 4u
-#define RC_PLANE_FILTERED_1 5u
+#define RC_PLANE_FILTERED_0 2u
+#define RC_PLANE_FILTERED_1 3u
 
 struct RGBMaxEntEncoding { vec4 maxentR; vec4 maxentG; vec4 maxentB; };
-// History stores a temporal RIS reservoir: maxent is the raw selected sample,
-// W is the reciprocal-proposal normalization, and M is the represented sample
-// count. Current-frame probes are unit reservoirs (W=1, M=1).
-struct RadianceCache { RGBMaxEntEncoding maxent; float W; float M; };
+// Each voxel stores its RGB MaxEnt spherical moments, exact Kish effective
+// sample count (nEff), and a monotonic update counter for R2 sphere sampling.
+struct RadianceCache { RGBMaxEntEncoding maxent; float nEff; uint updateCount; };
 struct PackedRadianceCache { uvec4 word0; uvec4 word1; };
 struct RadianceCacheAddress { uint token; uint slot; uint localIndex; };
 
@@ -144,14 +138,12 @@ vec3 project_rgb_maxent_irradiance(RGBMaxEntEncoding e, vec3 n) {
 }
 vec3 radianceCacheDiffuseIncident(RadianceCache cache, vec3 n) {
     // Cache rays estimate a uniform-sphere average. Multiplying the cosine
-    // projection by four converts it to E/pi, ready for a diffuse albedo. The
-    // reservoir stores its selected sample unscaled, so apply W exactly once.
-    return (4.0 * cache.W) * project_rgb_maxent_irradiance(cache.maxent, n);
+    // projection by four converts it to E/pi, ready for a diffuse albedo.
+    return 4.0 * project_rgb_maxent_irradiance(cache.maxent, n);
 }
 bool radianceCacheValueValid(RadianceCache cache) {
-    return cache.W > 0.0 && cache.M > 0.0
-        && !isnan(cache.W) && !isinf(cache.W)
-        && !isnan(cache.M) && !isinf(cache.M)
+    return cache.nEff > 0.0
+        && !isnan(cache.nEff) && !isinf(cache.nEff)
         && !any(isnan(cache.maxent.maxentR)) && !any(isinf(cache.maxent.maxentR))
         && !any(isnan(cache.maxent.maxentG)) && !any(isinf(cache.maxent.maxentG))
         && !any(isnan(cache.maxent.maxentB)) && !any(isinf(cache.maxent.maxentB));
@@ -162,8 +154,8 @@ vec4 rgb_maxent_luminance(RGBMaxEntEncoding e) {
 RadianceCache emptyCache() {
     RadianceCache rc;
     rc.maxent.maxentR = vec4(0.0); rc.maxent.maxentG = vec4(0.0); rc.maxent.maxentB = vec4(0.0);
-    rc.W = 0.0;
-    rc.M = 0.0;
+    rc.nEff = 0.0;
+    rc.updateCount = 0u;
     return rc;
 }
 PackedRadianceCache packRadianceCache(RadianceCache rc) {
@@ -176,7 +168,7 @@ PackedRadianceCache packRadianceCache(RadianceCache rc) {
         packHalf2x16(g.xy), packHalf2x16(g.zw));
     p.word1 = uvec4(packHalf2x16(b.xy),
         packHalf2x16(b.zw),
-        floatBitsToUint(rc.W), floatBitsToUint(rc.M));
+        rc.updateCount, floatBitsToUint(rc.nEff));
     return p;
 }
 RadianceCache unpackRadianceCache(uvec4 word0, uvec4 word1) {
@@ -184,8 +176,8 @@ RadianceCache unpackRadianceCache(uvec4 word0, uvec4 word1) {
     rc.maxent.maxentR = vec4(unpackHalf2x16(word0.x), unpackHalf2x16(word0.y));
     rc.maxent.maxentG = vec4(unpackHalf2x16(word0.z), unpackHalf2x16(word0.w));
     rc.maxent.maxentB = vec4(unpackHalf2x16(word1.x), unpackHalf2x16(word1.y));
-    rc.W = uintBitsToFloat(word1.z);
-    rc.M = uintBitsToFloat(word1.w);
+    rc.updateCount = word1.z;
+    rc.nEff = uintBitsToFloat(word1.w);
     return rc;
 }
 
@@ -265,11 +257,6 @@ bool radianceCacheShouldUpdate(ivec3 worldVoxel, uint frameStamp) {
     return phase == (frameStamp & phaseMask);
 #endif
 }
-bool rcMapKeyEquals(uint i, ivec3 k) {
-    return rcLoad(rcMapAddress(i, 0u)) == uint(k.x)
-        && rcLoad(rcMapAddress(i, 1u)) == uint(k.y)
-        && rcLoad(rcMapAddress(i, 2u)) == uint(k.z);
-}
 bool radianceCacheReady() {
     return radianceCacheStorageAvailable() && rcLoad(RC_HEADER_MAGIC_ADDR) == RC_MAGIC;
 }
@@ -279,9 +266,11 @@ uint findRadianceCacheMapping(ivec3 key) {
     uint first = radianceCacheHash(key) & mask;
     for (uint probe = 0u; probe < uint(RADIANCE_CACHE_MAX_HASH_PROBES); ++probe) {
         uint mapIndex = (first + probe) & mask;
-        uint token = rcLoad(rcMapAddress(mapIndex, 3u));
+        // Fetch the key and token together, without chaining scalar key tests.
+        uvec4 entry = rcLoadVec4(rcMapAddress(mapIndex, 0u));
+        uint token = entry.w;
         if (token == RC_INVALID_TOKEN) return RC_INVALID_TOKEN;
-        if (token >= RC_LOCKED_TOKEN || !rcMapKeyEquals(mapIndex, key)) continue;
+        if (token >= RC_LOCKED_TOKEN || any(notEqual(entry.xyz, uvec3(key)))) continue;
         uint slot = token & RC_SLOT_MASK;
         if (slot >= uint(RADIANCE_CACHE_POOL_CAPACITY)) continue;
         // Mapping key + generation token are sufficient after the allocator

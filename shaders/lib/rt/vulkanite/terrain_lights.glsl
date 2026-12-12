@@ -56,19 +56,26 @@ bool traceTerrainLight(vec3 origin, VltLightSample light, vec3 wi, float distanc
     float shadowTMax = distance - tolerance;
     if (shadowTMax <= 0.0) return false;
 
+    #if DEBUG_TERRAIN_DI != 2
     float coneWidth = rtCurrentConeWidth;
     surfaceRay.barycentrics = packSurfaceTraceCone(coneWidth, rtCurrentConeSpread, false);
     surfaceRay.distance = 0.0;
     const uint shadowFlags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT;
     traceRayEXT(acc, shadowFlags, 0xFF, 0, 0, 0, origin, 0.0, wi, shadowTMax, 6);
     if (surfaceRay.distance >= 0.0) return false;
+    #endif
 
+    #if DEBUG_TERRAIN_DI == 0
     SurfaceRayPayload hit = SurfaceRayPayload(light.barycentrics, distance,
         light.geometry, light.primitive);
     rtCurrentConeWidth = fma(distance, rtCurrentConeSpread, coneWidth);
     SurfaceGeometry surface = loadSurfaceGeometry(hit);
     vec3 emission = evaluateTerrainEmitter(hit, surface, origin, wi);
     rtCurrentConeWidth = coneWidth;
+    #else
+    // Keep the sampled direction, PDF, medium and downstream lighting live.
+    vec3 emission = vec3(1.0);
+    #endif
     vec3 transmittance = inWater ? waterVolumeTransmittance(distance)
         : outsideMediumTransmittance(distance, origin.y, wi.y);
     radiance = emission * transmittance;
@@ -85,7 +92,7 @@ bool sampleDirectTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNo
     return traceTerrainLight(origin, light, wi, distance, inWater, radiance);
 }
 
-#if defined(FIRST_LOBE_DIFFUSE) && TERRAIN_DI_RIS_CANDIDATES > 0
+#if !defined(RADIANCE_CACHE_TRACE) && defined(FIRST_LOBE_DIFFUSE) && TERRAIN_DI_RIS_CANDIDATES > 0
 bool sampleGuidedTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
     GuideInfo guide, out vec3 wi, out vec3 radiance, out float pdf) {
 #if TERRAIN_DI_RIS_CANDIDATES > 1
@@ -120,6 +127,66 @@ bool sampleGuidedTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNo
     }
 #endif
     return sampleDirectTerrainLight(origin, geometricNormal, samplingNormal, inWater, wi, radiance, pdf);
+}
+#elif defined(FIRST_LOBE_REFLECTION) && TERRAIN_DI_RIS_CANDIDATES > 0
+bool sampleGuidedSpecularTerrainLight(vec3 origin, vec3 geometricNormal, vec3 macroNormal,
+    vec3 wo, float roughness, bool inWater, GuideInfo guide,
+    out vec3 wi, out vec3 directIncident) {
+    wi = macroNormal;
+    directIncident = vec3(0.0);
+
+    float NoV = dot(macroNormal, wo);
+    if (NoV <= 1e-5) return false;
+    float rough = max(roughness, 1e-4);
+    float viewDenominator = NoV + GGX_smithRoot(NoV, rough);
+    float strength = clamp(TERRAIN_DI_RIS_STRENGTH * guide.prob, 0.0, 1.0);
+
+    VltLightSample selected;
+    float sum = 0.0;
+    float selectedPdfNDF = 0.0;
+    float selectedGuideFactor = 1.0;
+    float selectedScore = 0.0;
+
+    for (int i = 0; i < TERRAIN_DI_RIS_CANDIDATES; ++i) {
+        VltLightSample light;
+        vec3 direction;
+        float distance;
+        if (!sampleTerrainLightCandidate(origin, geometricNormal, macroNormal,
+                light, direction, distance)) continue;
+        float pdfNDF = evaluateSpecularVndfPdf(wo, direction, macroNormal, rough, viewDenominator);
+        if (!(pdfNDF > 0.0) || isnan(pdfNDF) || isinf(pdfNDF)) continue;
+        float guideFactor = 1.0;
+        if (strength > 0.0) {
+            float density = maxent_guiding_pdf(direction, guide.axis, guide.kappa);
+            guideFactor = mix(1.0, clamp(2.0 * PI * density, 0.25, 4.0), strength);
+        }
+        float score = pdfNDF * guideFactor;
+        sum += score;
+        if (getRandom() * sum < score) {
+            selected = light;
+            selectedPdfNDF = pdfNDF;
+            selectedGuideFactor = guideFactor;
+            selectedScore = score;
+        }
+    }
+    if (!(selectedScore > 0.0)) return false;
+
+    vec3 offset = selected.position - origin;
+    float distance = length(offset);
+    wi = offset / distance;
+    vec3 radiance;
+    if (!traceTerrainLight(origin, selected, wi, distance, inWater, radiance)) return false;
+
+    // Keep the original LightBVH PDF for MIS consistency with depth-1 emitter hits.
+    // Because selectedScore == selectedPdfNDF * selectedGuideFactor, pdfNDF cancels
+    // algebraically against the RIS weight (sum / (M * selectedScore)), preventing
+    // division by tiny out-of-lobe pdfNDF values while staying strictly unbiased.
+    float proposalPdf = primaryGuideMixturePdf(guide, selectedPdfNDF, wi);
+    float misWeight = balanceHeuristic(selected.pdf, proposalPdf);
+    float weight = (misWeight / max(selected.pdf * selectedGuideFactor, 1e-20))
+        * (sum / float(TERRAIN_DI_RIS_CANDIDATES));
+    directIncident = max(vec3(0.0), radiance * weight);
+    return !any(isnan(directIncident)) && !any(isinf(directIncident));
 }
 #endif
 

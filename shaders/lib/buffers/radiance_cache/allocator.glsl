@@ -4,6 +4,10 @@
 // Single-writer allocation, nearest-first admission, backward-shift deletion and CLOCK eviction.
 // Included through radiance_cache.glsl; declaration order is intentional.
 
+#if (RADIANCE_CACHE_BRICK_COUNT % 128) != 0 || RADIANCE_CACHE_BRICK_COUNT >= (1 << 20)
+#error The request bitmap needs complete 128-bit groups and a 20-bit index with room for a sentinel.
+#endif
+
 uint rcNextGeneration(uint oldToken) {
     uint generation = oldToken < RC_LOCKED_TOKEN ? (oldToken >> 12u) : 0u;
     generation = (generation + 1u) & RC_GENERATION_MASK;
@@ -64,7 +68,7 @@ void initializeRadianceCacheAllocator() {
         rcStore(rcMapAddress(i, 3u), RC_INVALID_TOKEN);
     for (uint i = 0u; i < uint(RADIANCE_CACHE_POOL_CAPACITY); ++i) {
         rcStore(rcMetaAddress(i, RC_META_TOKEN), RC_INVALID_TOKEN);
-        rcStore(rcMetaAddress(i, RC_META_LRU_PREV), RC_INVALID_SLOT);
+        rcStore(rcMetaAddress(i, RC_META_REQUEST_SCRATCH), RC_INVALID_SLOT);
         rcStore(rcMetaAddress(i, RC_META_LRU_NEXT), RC_INVALID_SLOT);
         rcStore(rcMetaAddress(i, RC_META_BIRTH_FRAME), 0u);
         rcStore(rcMetaAddress(i, RC_META_PIN_FRAME), 0u);
@@ -156,6 +160,74 @@ uint rcDistanceBucket(ivec3 worldBrick, vec3 cameraPosition) {
         float(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT - 1));
     return uint(max(clampedBucket, 0.0));
 }
+
+// Only oversubscribed frames need a distance histogram for resident selection.
+// Count the bitmap four words at a time before doing any serial hash probes.
+uint rcBoundedRequestCount() {
+    uint count = 0u;
+    for (uint i = 0u; i < RC_REQUEST_WORDS; i += 4u) {
+        ivec4 counts = bitCount(rcLoadVec4(RC_REQUEST_OFFSET + i));
+        count += uint(counts.x + counts.y + counts.z + counts.w);
+        if (count > uint(RADIANCE_CACHE_POOL_CAPACITY)) break;
+    }
+    return count;
+}
+
+uint rcResidentBucket(uint bucket) {
+    return bucket - min(bucket, uint(RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS));
+}
+
+uint rcResidencyCutoff(ivec3 minBrick, vec3 cameraPosition, out uint remaining,
+        out uint residentCount) {
+    residentCount = 0u;
+    // Count every request by camera distance. Resident pages receive
+    // a small hysteresis advantage so motion near the capacity boundary does
+    // not repeatedly swap equally useful pages.
+    for (uint wordIndex = 0u; wordIndex < RC_REQUEST_WORDS; ++wordIndex) {
+        uint bits = rcLoad(RC_REQUEST_OFFSET + wordIndex);
+        while (bits != 0u) {
+            uint bit = uint(findLSB(bits));
+            uint requestIndex = (wordIndex << 5u) + bit;
+            ivec3 worldBrick = rcRequestWorldBrick(requestIndex, minBrick);
+            uint bucket = rcDistanceBucket(worldBrick, cameraPosition);
+            uint token = findRadianceCacheMapping(worldBrick);
+            if (token != RC_INVALID_TOKEN) {
+                bucket = rcResidentBucket(bucket);
+                // One bit per distinct brick and at most one key per pool slot.
+                // Reuse an obsolete LRU link to list hits in ascending bit order.
+                rcStore(rcMetaAddress(residentCount++, RC_META_REQUEST_SCRATCH),
+                    (requestIndex << 12u) | (token & RC_SLOT_MASK));
+            }
+            uint bucketAddress = RC_DISTANCE_BUCKET_OFFSET + bucket;
+            rcStore(bucketAddress, rcLoad(bucketAddress) + 1u);
+            bits &= bits - 1u;
+        }
+    }
+
+    // Only the cutoff bucket needs a counter during admission. Ties are
+    // resolved in request bit order, just like the subsequent allocation pass.
+    remaining = uint(RADIANCE_CACHE_POOL_CAPACITY);
+    uint cutoff = uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT);
+    for (uint bucket = 0u; bucket < uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT); ++bucket) {
+        uint bucketAddress = RC_DISTANCE_BUCKET_OFFSET + bucket;
+        uint count = rcLoad(bucketAddress);
+        rcStore(bucketAddress, 0u);
+        if (bucket < cutoff) {
+            if (count >= remaining) cutoff = bucket;
+            else remaining -= count;
+        }
+    }
+    return cutoff;
+}
+
+uint rcNextResident(uint index, uint count) {
+    if (index >= count) return RC_INVALID_SLOT;
+    uint address = rcMetaAddress(index, RC_META_REQUEST_SCRATCH);
+    uint resident = rcLoad(address);
+    rcStore(address, RC_INVALID_SLOT);
+    return resident;
+}
+
 // Called by the one-invocation ray4 allocator pass.
 void processRadianceCacheAllocationRequests(vec3 cameraPosition, uint frameStamp) {
     if (!radianceCacheStorageAvailable()) return;
@@ -173,66 +245,67 @@ void processRadianceCacheAllocationRequests(vec3 cameraPosition, uint frameStamp
         rcStore(RC_MISSING_BUCKET_OFFSET + bucket, 0u);
     }
 
-    // Phase 1: count every request by camera distance. Resident pages receive
-    // a small hysteresis advantage so motion near the capacity boundary does
-    // not repeatedly swap equally useful pages.
+    uint requestCount = rcBoundedRequestCount();
+    if (requestCount == 0u) return;
+    bool limitResidency = requestCount > uint(RADIANCE_CACHE_POOL_CAPACITY);
+    uint remaining = 0u;
+    uint residentCount = 0u;
+    uint residentIndex = 0u;
+    uint cutoff = uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT);
+    if (limitResidency)
+        cutoff = rcResidencyCutoff(minBrick, cameraPosition, remaining, residentCount);
+    uint resident = rcNextResident(residentIndex, residentCount);
+
+    // Pin every admitted resident before allocating. Only misses need distance
+    // buckets when the entire request set fits, even if the pool is already full.
+    uint firstMissWord = RC_REQUEST_WORDS;
+    uint endMissWord = 0u;
     for (uint wordIndex = 0u; wordIndex < RC_REQUEST_WORDS; ++wordIndex) {
         uint bits = rcLoad(RC_REQUEST_OFFSET + wordIndex);
-        while (bits != 0u) {
-            uint bit = uint(findLSB(bits));
-            uint requestIndex = (wordIndex << 5u) + bit;
-            ivec3 worldBrick = rcRequestWorldBrick(requestIndex, minBrick);
-            uint token = findRadianceCacheMapping(worldBrick);
-            uint bucket = rcDistanceBucket(worldBrick, cameraPosition);
-            if (token != RC_INVALID_TOKEN)
-                bucket -= min(bucket, uint(RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS));
-            uint bucketAddress = RC_DISTANCE_BUCKET_OFFSET + bucket;
-            rcStore(bucketAddress, rcLoad(bucketAddress) + 1u);
-            bits &= bits - 1u;
-        }
-    }
-
-    // Nearest-first admission across both resident and
-    // missing pages. Overflow is rejected before it can perturb the LRU.
-    uint residencyBudget = uint(RADIANCE_CACHE_POOL_CAPACITY);
-    for (uint bucket = 0u; bucket < uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT); ++bucket) {
-        uint bucketAddress = RC_DISTANCE_BUCKET_OFFSET + bucket;
-        uint allowed = min(rcLoad(bucketAddress), residencyBudget);
-        rcStore(bucketAddress, allowed);
-        residencyBudget -= allowed;
-    }
-
-    // Phase 2: pin selected resident pages and compact selected misses back into
-    // the request bitset. Once this finishes, every possible victim is stale.
-    for (uint wordIndex = 0u; wordIndex < RC_REQUEST_WORDS; ++wordIndex) {
-        uint bits = rcLoad(RC_REQUEST_OFFSET + wordIndex);
+        if (bits == 0u) continue;
         uint selectedMissingBits = 0u;
         while (bits != 0u) {
             uint bit = uint(findLSB(bits));
+            bits &= bits - 1u;
             uint requestIndex = (wordIndex << 5u) + bit;
             ivec3 worldBrick = rcRequestWorldBrick(requestIndex, minBrick);
-            uint token = findRadianceCacheMapping(worldBrick);
-            uint bucket = rcDistanceBucket(worldBrick, cameraPosition);
-            if (token != RC_INVALID_TOKEN)
-                bucket -= min(bucket, uint(RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS));
-            uint bucketAddress = RC_DISTANCE_BUCKET_OFFSET + bucket;
-            uint allowed = rcLoad(bucketAddress);
-            if (allowed != 0u) {
-                rcStore(bucketAddress, allowed - 1u);
-                if (token != RC_INVALID_TOKEN) {
-                    rcPinPoolSlot(token & RC_SLOT_MASK, currentFrame);
-                } else {
-                    selectedMissingBits |= 1u << bit;
-                    uint missingAddress = RC_MISSING_BUCKET_OFFSET + bucket;
-                    rcStore(missingAddress, rcLoad(missingAddress) + 1u);
+            uint slot = RC_INVALID_SLOT;
+            uint bucket = 0u;
+            if (limitResidency) {
+                // The mapping cannot change until every selected resident is pinned.
+                bucket = rcDistanceBucket(worldBrick, cameraPosition);
+                if ((resident >> 12u) == requestIndex) {
+                    slot = resident & RC_SLOT_MASK;
+                    resident = rcNextResident(++residentIndex, residentCount);
+                    bucket = rcResidentBucket(bucket);
                 }
+                if (bucket > cutoff) continue;
+                if (bucket == cutoff) {
+                    if (remaining == 0u) continue;
+                    --remaining;
+                }
+            } else {
+                uint token = findRadianceCacheMapping(worldBrick);
+                if (token != RC_INVALID_TOKEN) slot = token & RC_SLOT_MASK;
+                else bucket = rcDistanceBucket(worldBrick, cameraPosition);
             }
-            bits &= bits - 1u;
+            if (slot != RC_INVALID_SLOT) {
+                rcPinPoolSlot(slot, currentFrame);
+            } else {
+                selectedMissingBits |= 1u << bit;
+                uint missingAddress = RC_MISSING_BUCKET_OFFSET + bucket;
+                rcStore(missingAddress, rcLoad(missingAddress) + 1u);
+            }
         }
         rcStore(RC_REQUEST_OFFSET + wordIndex, selectedMissingBits);
+        if (selectedMissingBits != 0u) {
+            firstMissWord = min(firstMissWord, wordIndex);
+            endMissWord = wordIndex + 1u;
+        }
     }
+    if (endMissWord == 0u) return;
 
-    // Phase 3: rate-limit physical changes, again nearest-first. This bounds
+    // Rate-limit physical changes, again nearest-first. This bounds
     // both allocator work and the number of birth-frame payloads per frame.
     uint allocationBudget = uint(RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME);
     for (uint bucket = 0u; bucket < uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT); ++bucket) {
@@ -242,10 +315,10 @@ void processRadianceCacheAllocationRequests(vec3 cameraPosition, uint frameStamp
         allocationBudget -= allowed;
     }
 
-    // Phase 4: allocate admitted misses. Selected residents are pinned at the
-    // LRU tail, so allocation can only recycle an unselected page.
-    for (uint wordIndex = 0u; wordIndex < RC_REQUEST_WORDS; ++wordIndex) {
+    // Allocate admitted misses in the original bit order, skipping empty spans.
+    for (uint wordIndex = firstMissWord; wordIndex < endMissWord; ++wordIndex) {
         uint bits = rcLoad(RC_REQUEST_OFFSET + wordIndex);
+        if (bits == 0u) continue;
         while (bits != 0u) {
             uint bit = uint(findLSB(bits));
             uint requestIndex = (wordIndex << 5u) + bit;

@@ -78,7 +78,7 @@ float rtCurrentConeSpread = 0.0;
 #include "/lib/rt/raytrace/scene.glsl"
 #include "/lib/rt/raytrace/transport.glsl"
 #ifdef TERRAIN_LIGHT_BVH
-#if !defined(RADIANCE_CACHE_TRACE) && (defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION))
+#if defined(FIRST_LOBE_DIFFUSE) || defined(FIRST_LOBE_REFLECTION) || defined(RADIANCE_CACHE_TRACE)
 #include "/lib/rt/vulkanite/terrain_lights.glsl"
 #endif
 #endif
@@ -131,7 +131,7 @@ void main() {
     vec2 px = vec2(gl_LaunchIDEXT.xy);
     vec2 taaJitter = rtTaaJitter(cam.frameId);
     vec3 origin = cam.viewInverse[3].xyz;
-    vec3 direction = rtCameraRayDirection(px + taaJitter, vec2(gl_LaunchSizeEXT.xy),
+    vec3 direction = rtCameraRayDirection(px + vec2(0.5) + taaJitter, vec2(gl_LaunchSizeEXT.xy),
         cam.corners[0], cam.corners[1], cam.corners[2], cam.corners[3], cam.viewInverse);
     vec2 coneResolution = max(vec2(resolution_global),
         vec2(gl_LaunchSizeEXT.xy));

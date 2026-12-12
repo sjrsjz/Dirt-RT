@@ -437,11 +437,11 @@ def run_variant(ctx, fixture, fast, specular_probe_mode=None):
         np.testing.assert_allclose(trace[4]['raw_y'], expected_y, atol=0.002)
         np.testing.assert_allclose(trace[4]['raw_q'], [0.5, 0.5], atol=0.002)
 
-    # Place the optical axis on an integer RT pixel and move along it. The
+    # Place the optical axis at the RT pixel center and move along it. The
     # central donor keeps full coverage, isolating the projected area effect.
     projection = np.frombuffer(state[64:128], dtype='f4').reshape(4, 4).T.copy()
-    projection[0, 2] = 1.0 - 2.0 * center[1] / width
-    projection[1, 2] = 1.0 - 2.0 * center[0] / height
+    projection[0, 2] = 1.0 - 2.0 * (center[1] + 0.5) / width
+    projection[1, 2] = 1.0 - 2.0 * (center[0] + 0.5) / height
     write_frame_camera(state, projection)
     seed[0]['energy'].value = 2.0
     seed[0]['surfaceMotionValid'].value = 1.0

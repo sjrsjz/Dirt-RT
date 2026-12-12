@@ -5,8 +5,8 @@
 
 float momentViewAngularVariance(ivec2 pixel, ivec2 size) {
     vec2 pixelToClip = 2.0 / vec2(size);
-    // Match the jittered native RT grid used by reconstructPrimaryRay.
-    vec2 clip = vec2(pixel) * pixelToClip - 1.0;
+    // Match the pixel-center RT grid used by reconstructPrimaryRay.
+    vec2 clip = (vec2(pixel) + 0.5) * pixelToClip - 1.0;
     vec3 ray = (rtInverseViewProjection * vec4(clip, 0.0, 1.0)).xyz;
     vec3 dx = rtInverseViewProjection[0].xyz * pixelToClip.x;
     vec3 dy = rtInverseViewProjection[1].xyz * pixelToClip.y;

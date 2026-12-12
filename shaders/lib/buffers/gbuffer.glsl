@@ -44,9 +44,9 @@ vec3 reconstructPrimaryRayNdc(vec2 ndc) {
 
 vec3 reconstructPrimaryRay(uvec2 xy, uvec2 rayResolution) {
     vec2 safeResolution = max(vec2(rayResolution), vec2(1.0));
-    // Match raytrace_rgen exactly: the native RT grid uses pixel/resolution.
+    // Match raytrace_rgen exactly: pixel centers sit at (pixel + 0.5) / resolution.
     // The inverse view-projection already contains this frame's TAA phase.
-    vec2 ndc = vec2(xy) / safeResolution * 2.0 - 1.0;
+    vec2 ndc = (vec2(xy) + 0.5) / safeResolution * 2.0 - 1.0;
     return reconstructPrimaryRayNdc(ndc);
 }
 

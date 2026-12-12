@@ -32,7 +32,7 @@ MomentReflectionHistory momentEmptyReflectionHistory() {
 bool momentReflectionFootprint(uvec2 p, vec3 position) {
     vec4 clip = rtViewProjection * vec4(position, 1.0);
     if (!(clip.w > 1e-7) || any(isinf(clip))) return false;
-    vec2 projected = (clip.xy / clip.w * 0.5 + 0.5) * vec2(resolution_global);
+    vec2 projected = (clip.xy / clip.w * 0.5 + 0.5) * vec2(resolution_global) - 0.5;
     return all(lessThanEqual(abs(projected - vec2(p)),
         vec2(MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS + 1e-5)));
 }
@@ -56,7 +56,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
     bool environment = momentEnvironmentHit(hit);
     float targetVirtualDepth = dot(previousVirtualPoint, virtualNormal);
 
-    vec2 position = uv * vec2(resolution_global);
+    vec2 position = uv * vec2(resolution_global) - 0.5;
     // A matrix round trip can leave an exact RT pixel a few FP32 ULPs away.
     // Suppress the resulting tiny bilinear taps into neighboring history.
     vec2 nearest = round(position);

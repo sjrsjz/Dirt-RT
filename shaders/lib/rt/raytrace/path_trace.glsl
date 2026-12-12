@@ -60,8 +60,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     MaxEntEncoding primaryDirect = init_maxent();
     #else
     vec3 primaryGeometryNormal, primaryMacroNormal;
-    vec3 primaryDirectIncident = vec3(0.0);
-    vec3 primaryDirectDirection = -lightDir;
+    SpecularMaxEnt primaryDirect = emptySpecularMaxEnt();
     vec3 firstQLiResponse;
     float reflectionHitDistance = 0.0;
     uint reflectionVirtualNormal = 0u;
@@ -164,9 +163,14 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                         surf.Cs, surf.S.x, surf.S.y, eta, surf.R.x, fSpecTimesNoL, pdfNDF)) {
                     float proposalPdf = primaryGuideMixturePdf(guide, pdfNDF, sunWi);
                     float misWeight = balanceHeuristic(lightPdf, proposalPdf);
-                    primaryDirectIncident = max(vec3(0.0), sunLi *
+                    vec3 sunIncident = max(vec3(0.0), sunLi *
                         (pdfNDF * misWeight / max(lightPdf, 1e-20)));
-                    primaryDirectDirection = sunWi;
+                    if (!any(isnan(sunIncident)) && !any(isinf(sunIncident))) {
+                        SpecularMaxEnt sunSignal = specularMaxEntFromRgbDirection(
+                            clamp(sunIncident, vec3(0.0), vec3(32000.0)), sunWi);
+                        primaryDirect.maxEntY += sunSignal.maxEntY;
+                        primaryDirect.CoCg += sunSignal.CoCg;
+                    }
                 }
                 #endif
             }
@@ -192,6 +196,22 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                     primaryDirect.CoCg += light.CoCg;
                     primaryDirect.maxEntY += light.maxEntY;
                 }
+            }
+        }
+        #elif defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH) && TERRAIN_DI_RIS_CANDIDATES > 0
+        lastTerrainNee = canSampleSun && isEyeInWater <= 1u && dot(macroNormal, -fb.rd_i) > 1e-5
+            && vltTerrainLightCount() != 0u;
+        if (lastTerrainNee) {
+            terrainGeometryNormal = geometryNormal;
+            terrainSamplingNormal = macroNormal;
+            vec3 wi, terrainIncident;
+            if (sampleGuidedSpecularTerrainLight(fb.p + geometryNormal * 0.001,
+                    geometryNormal, macroNormal, -fb.rd_i, surf.R.x,
+                    isEyeInWater == 1u, guide, wi, terrainIncident)) {
+                SpecularMaxEnt terrainSignal = specularMaxEntFromRgbDirection(
+                    clamp(terrainIncident, vec3(0.0), vec3(32000.0)), wi);
+                primaryDirect.maxEntY += terrainSignal.maxEntY;
+                primaryDirect.CoCg += terrainSignal.CoCg;
             }
         }
         #endif
@@ -455,6 +475,40 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                         ? evaluateCachedDiffuseLighting(
                             cache, macroNormal, lobes) : evaluateCachedRoughSpecularLighting(
                             cache, rd_i, macroNormal, surf, lobes);
+                    #if defined(TERRAIN_LIGHT_BVH) && RADIANCE_CACHE_TERRAIN_NEE
+                    // The radiance cache excludes direct LightBVH emitters (mirroring
+                    // direct sun separation), so add one explicit LightBVH NEE draw here.
+                    if (vltTerrainLightCount() != 0u) {
+                        vec3 wi, Li;
+                        float lightPdf;
+                        if (sampleDirectTerrainLight(ro_o + geometryNormal * 0.001,
+                                geometryNormal, macroNormal, false, wi, Li, lightPdf)) {
+                            vec3 terrainDirect = vec3(0.0);
+                            if (sampledDiffuseLobe) {
+                                vec3 diffuseColor = surf.Cd * (1.0 - clamp(surf.S.y, 0.0, 1.0));
+                                vec3 fDiffuseTimesNoL;
+                                float pdfDiffuseUnused;
+                                if (evaluateSurfaceDiffuseBRDF(-rd_i, wi, macroNormal,
+                                        geometryNormal, diffuseColor, surf.R.x,
+                                        fDiffuseTimesNoL, pdfDiffuseUnused)) {
+                                    terrainDirect = fDiffuseTimesNoL * Li
+                                        / max(lobes.P_diff * lightPdf, 1e-20);
+                                }
+                            } else {
+                                vec3 fSpecTimesNoL;
+                                float pdfSpecUnused;
+                                if (evaluateSpecularBRDF(-rd_i, wi, macroNormal,
+                                        surf.Cs, surf.S.x, surf.S.y, rs2, surf.R.x,
+                                        fSpecTimesNoL, pdfSpecUnused)) {
+                                    terrainDirect = fSpecTimesNoL * Li
+                                        / max(lobes.P_spec * lightPdf, 1e-20);
+                                }
+                            }
+                            if (!any(isnan(terrainDirect)) && !any(isinf(terrainDirect)))
+                                cachedLighting += max(terrainDirect, vec3(0.0));
+                        }
+                    }
+                    #endif
                     vec3 cacheContrib = throughput * cachedLighting;
                     if (depth >= 2) {
                         float lum = dot(
@@ -467,6 +521,10 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
                     break;
                 }
             }
+
+            // The last vertex still contributes NEE and cached lighting above.
+            // No subsequent trace will consume another BSDF sample.
+            if (bounceNumber >= MaxRay) break;
 
             vec3 bsdf_weight;
             vec3 next_rd;
@@ -482,7 +540,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             }
 
             #if defined(FIRST_LOBE_REFLECTION) && defined(TERRAIN_LIGHT_BVH)
-            if (sampleTerrain && sampledDiffuseLobe && depth + 1 < MaxRay) {
+            if (sampleTerrain && sampledDiffuseLobe) {
                 lastTerrainNee = true;
                 terrainGeometryNormal = geometryNormal;
                 terrainSamplingNormal = macroNormal;
@@ -522,8 +580,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     writeDiffuseOutput(xy, firstScatterDirection, L_indirect, primaryDirect);
     #else
     writeReflectionOutput(xy, firstScatterDirection, reflectionHitDistance,
-        L_indirect, primaryDirectIncident, primaryDirectDirection,
-        firstQLiResponse, reflectionVirtualNormal);
+        L_indirect, primaryDirect, firstQLiResponse, reflectionVirtualNormal);
     #endif
 }
 

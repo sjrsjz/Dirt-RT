@@ -33,9 +33,8 @@ vec3 resolvePSRRefraction(PSRResolveData psr, MaxEntEncoding currentDiffuse,
             vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
             if (all(greaterThanEqual(uv, vec2(0.0)))
                     && all(lessThan(uv, vec2(1.0)))) {
-                // RT rays use integer pixel/resolution, including the current
-                // projection phase. A raster-style -0.5 shifts every reuse tap.
-                vec2 samplePixel = uv * vec2(resolution_global);
+                // Pixel centers sit at (pixel + 0.5) / resolution; subtract 0.5 for texelFetch bilinear.
+                vec2 samplePixel = uv * vec2(resolution_global) - 0.5;
                 ivec2 basePixel = ivec2(floor(samplePixel));
                 vec2 fraction = fract(samplePixel);
                 float pixelFootprint = max(length(psr.endpointRelative)

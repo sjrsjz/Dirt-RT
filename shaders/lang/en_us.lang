@@ -4,248 +4,258 @@
 
 # -- Screen groups --
 screen.RAY_TRACING = Ray Tracing
-screen.MATERIAL = Material
-screen.DIFFUSE_CLOSURE = Diffuse Directional Response
+screen.PATH_GUIDING = Path Guiding & RIS
+screen.ATMOSPHERE_FOG = Atmosphere & Fog
+screen.MATERIAL = Materials & Surface
 screen.POM = Parallax Occlusion Mapping
-screen.RADIANCE_CACHE = Sparse Radiance Cache
-screen.MAXENT_DENOISER = Moment Denoiser
-screen.MAXENT_DIFFUSE_TEMPORAL = Diffuse Temporal
-screen.MAXENT_SPECULAR_TEMPORAL = Specular Temporal
-screen.BLOOM = Bloom
-screen.EXPOSURE_DISPLAY = Exposure & Display
-screen.ADVANCED = Advanced
-screen.FOG = Volumetric Fog
-screen.DEBUG = Debug
+screen.RADIANCE_CACHE = Radiance Cache
+screen.RADIANCE_CACHE_ADVANCED = Cache Advanced
+screen.DENOISER = Denoiser
+screen.DENOISER_DIFFUSE_TEMPORAL = Diffuse Temporal
+screen.DENOISER_SPECULAR_TEMPORAL = Specular Temporal
+screen.BLOOM_LENS = Bloom & Lens
+screen.EXPOSURE = Exposure & Adaptation
+screen.DEBUG = Debug & Compare
+screen.DIFFUSE_CLOSURE = Diffuse Decoder Compare
 
 # ===========================================================================
-# Ray Tracing
+# 1. Ray Tracing
 # ===========================================================================
 option.RAY_BOUNCES = Ray Bounces
-option.RAY_BOUNCES.comment = Maximum surfaces visited by each camera path. More bounces preserve deep indirect light and transmission at a direct GPU cost.
-option.TERRAIN_LIGHT_BVH = Terrain Light BVH
-option.TERRAIN_LIGHT_BVH.comment = Samples emissive terrain for primary diffuse lighting and eligible first reflection hits. Requires LightBVH support in Vulkanite.
-option.TERRAIN_DI_RIS_CANDIDATES = Terrain DI RIS Candidates
-option.TERRAIN_DI_RIS_CANDIDATES.comment = Number of LightBVH candidates scored by the previous-frame lobe for one visibility ray. Select 1 for single-candidate NEE or 0 to disable primary diffuse terrain NEE.
-option.TERRAIN_DI_RIS_STRENGTH = Terrain DI RIS Guide Strength
-option.TERRAIN_DI_RIS_STRENGTH.comment = Controls how strongly the reprojected lobe influences the selection of a terrain emitter. Select 0 for ordinary single-candidate NEE.
+option.RAY_BOUNCES.comment = Maximum bounces per camera ray. Higher values improve deep indirect light and glass transmission at higher GPU cost.
 
-option.PATH_GUIDING_STRENGTH = Path Guiding Strength
-option.PATH_GUIDING_STRENGTH.comment = MaxEnt guiding strength for diffuse paths and the total MaxEnt+RIS guided probability for radiance-cache probes. Cache probes always retain at least 10% uniform-sphere sampling. Higher values can converge faster in stable scenes; excessive values can increase lag or variance after lighting changes.
+option.TERRAIN_LIGHT_BVH = Block Light Sampling (LightBVH)
+option.TERRAIN_LIGHT_BVH.comment = Directly samples emissive blocks such as torches and glowstone using LightBVH, greatly reducing artificial light noise. Requires Vulkanite LightBVH support.
+
+option.FIREFLY_SUPPRESSION_MULTIPLIER = Firefly Suppression
+option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = Caps extreme bright spikes from secondary bounces relative to current exposure. Lower values suppress fireflies more strongly but may dim bright indirect light.
+
+option.GI_CLAMP_MAX = Indirect Light Cap
+option.GI_CLAMP_MAX.comment = Hard per-channel ceiling on indirect lighting before denoising, preventing rare extreme outliers from destabilizing history.
+
+# -- Path Guiding & RIS --
+option.PATH_GUIDING_STRENGTH = Diffuse Path Guiding
+option.PATH_GUIDING_STRENGTH.comment = Steers diffuse rays toward bright directions learned from previous frames. Speeds up convergence; excessive values may lag slightly after sudden lighting changes.
 
 option.SPECULAR_PATH_GUIDING_STRENGTH = Specular Path Guiding
-option.SPECULAR_PATH_GUIDING_STRENGTH.comment = Mixes the previous final denoised qLi distribution into primary non-delta GGX reflection sampling. Directional concentration and reprojection coverage reduce the selected strength; at least 25% VNDF sampling is retained. Set to 0 for VNDF-only sampling.
+option.SPECULAR_PATH_GUIDING_STRENGTH.comment = Uses previous denoised reflection lighting to guide rough glossy sampling and reduce highlight noise. Set to 0 for pure VNDF sampling.
 
-option.SUN_PATH_ROTATION = Sun Path Rotation
-option.SUN_PATH_ROTATION.comment = Tilts the apparent sun and moon path around the world X axis like latitude. This changes lighting direction, not day length. 30° is the spring clear-sky calibration reference for the atmosphere.
+option.TERRAIN_DI_RIS_CANDIDATES = Block Light RIS Candidates
+option.TERRAIN_DI_RIS_CANDIDATES.comment = Candidates per primary diffuse or reflection shadow ray. 1 selects one candidate. 0 disables only primary block light sampling. L2 and underwater sampling are separate.
+
+option.TERRAIN_DI_RIS_STRENGTH = Block Light RIS Guiding
+option.TERRAIN_DI_RIS_STRENGTH.comment = Controls previous-frame guidance for scoring block lights. At 0, diffuse uses one candidate and reflection still scores candidates using its specular distribution.
+
+# ===========================================================================
+# 2. Atmosphere & Fog
+# ===========================================================================
+option.ATMOSPHERE_LUT = Physical Atmosphere
+option.ATMOSPHERE_LUT.comment = Enables physical Rayleigh/Mie scattering, ozone absorption, and aerial perspective in the Overworld. Turning off uses the lightweight analytic sky.
+
+option.SUN_PATH_ROTATION = Sun Tilt Angle
+option.SUN_PATH_ROTATION.comment = Tilts the sun and moon arc like changing latitude. Alters light direction without changing day length. 30° is the atmosphere calibration reference.
 suffix.SUN_PATH_ROTATION = °
 
-option.ATMOSPHERE_LUT = Real-Time Atmosphere LUTs
-option.ATMOSPHERE_LUT.comment = Enables Rayleigh and Mie scattering, ozone absorption, and aerial perspective in the Overworld. Turning this off restores the analytic sky.
-
 option.VOLUMETRIC_FOG = Solar Volumetric Fog
-option.VOLUMETRIC_FOG.comment = Half-resolution single scattering from sunlight with soft terrain shadows. Uses the real-time atmosphere LUTs.
-option.VOLUMETRIC_FOG_EXTINCTION = Fog Extinction
-option.VOLUMETRIC_FOG_EXTINCTION.comment = Clear-weather extinction per block at or below sea level. Rain raises the fog density.
+option.VOLUMETRIC_FOG.comment = Enables sunlit godrays and local height fog in the Overworld. Requires Physical Atmosphere.
+
+option.VOLUMETRIC_FOG_EXTINCTION = Fog Density
+option.VOLUMETRIC_FOG_EXTINCTION.comment = Base clear-weather fog density at or below sea level. Rain increases density automatically.
+
 option.VOLUMETRIC_FOG_DISTANCE = Fog Distance
-option.VOLUMETRIC_FOG_DISTANCE.comment = Maximum distance in blocks along the camera ray for local fog integration.
+option.VOLUMETRIC_FOG_DISTANCE.comment = Maximum render radius in blocks for godrays and local volumetric fog.
 suffix.VOLUMETRIC_FOG_DISTANCE = \ blocks
 
-option.END_SKYBOX = End Skybox
-option.END_SKYBOX.comment = Selects the custom rune-ring and nebula sky in the End. Disabling it uses the cheaper atmospheric fallback.
+option.END_SKYBOX = End Sky
+option.END_SKYBOX.comment = Selects the sky style in the End. Atmospheric Scatter is cheaper on GPU.
 value.END_SKYBOX.1 = Rune Rings + Nebula
 value.END_SKYBOX.0 = Atmospheric Scatter
 
-option.FIREFLY_SUPPRESSION_MULTIPLIER = Firefly Suppression
-option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = Caps bright contributions from later path bounces in exposure-relative units. Lower values suppress fireflies more strongly and can dim bright indirect lighting.
-
-option.GI_CLAMP_MAX = GI Hard Clamp
-option.GI_CLAMP_MAX.comment = Hard ceiling on indirect lighting (per-channel) before MaxEnt encoding. Prevents individual path outliers from destabilising the light-field history. Higher values give more headroom for bright indirect light; lower values suppress extreme fireflies more aggressively.
-
 # ===========================================================================
-# Material
+# 3. Materials & Surface
 # ===========================================================================
-option.RT_ENTITY_PBR = Entity LabPBR
-option.RT_ENTITY_PBR.comment = Reads entity normal and specular maps. Requires a Vulkanite build with entity PBR support.
+option.RT_ENTITY_PBR = Entity PBR Maps
+option.RT_ENTITY_PBR.comment = Reads LabPBR normal and specular maps on mobs and entities. Requires a Vulkanite build with entity PBR support.
 value.RT_ENTITY_PBR.0 = Off
 value.RT_ENTITY_PBR.1 = On
-option.EON_ENABLED = EON Rough Diffuse
-option.EON_ENABLED.comment = Uses the energy-preserving Oren--Nayar diffuse model with MaxEnt integration. This improves rough-surface response and white-furnace energy conservation at a higher shader cost.
-value.EON_ENABLED.1 = Enabled
-value.EON_ENABLED.0 = Disabled (Legacy)
 
-option.DIFFUSE_CLOSURE = Diffuse Decoder
-option.DIFFUSE_CLOSURE.comment = Reconstructs diffuse lighting from the same filtered directional moments. Hemisphere uses the geometric normal for support and the mapped normal for the cosine query. The EON roughness correction retains its existing approximation.
-value.DIFFUSE_CLOSURE.0 = Sphere g^-3
-value.DIFFUSE_CLOSURE.1 = Hemisphere g^-3
+option.EON_ENABLED = Rough Diffuse (EON)
+option.EON_ENABLED.comment = Uses an energy-preserving rough diffuse model for more natural shading on stone, dirt, and rough materials at slightly higher shader cost.
+value.EON_ENABLED.1 = On
+value.EON_ENABLED.0 = Off (Legacy)
 
-option.DIFFUSE_CLOSURE_COMPARE = Compare Diffuse Decoders
-option.DIFFUSE_CLOSURE_COMPARE.comment = Left: sphere. Right: hemisphere. Both use identical sampled and filtered moments; this overrides the selected decoder while enabled.
-value.DIFFUSE_CLOSURE_COMPARE.0 = Off
-value.DIFFUSE_CLOSURE_COMPARE.1 = On
-
-option.DIFFUSE_CLOSURE_COMPARE_SPLIT = Comparison Split
-option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = Horizontal position of the sphere/hemisphere boundary. 0 shows only hemisphere; 1 shows only sphere.
-
-option.EMISSION_INTENSITY = Emission Intensity
-option.EMISSION_INTENSITY.comment = Multiplies the light emitted by materials with LabPBR emission data.
+option.EMISSION_INTENSITY = Emissive Brightness
+option.EMISSION_INTENSITY.comment = Adjusts brightness emitted by blocks and surfaces with LabPBR emission data.
 suffix.EMISSION_INTENSITY = ×
 
+option.MAX_WETNESS = Rain Surface Wetness
+option.MAX_WETNESS.comment = Maximum wetness applied during rain. Higher values darken porous materials and make wet surfaces glossier.
+
 option.REFRACTIVE_INDEX = Water IOR
-option.REFRACTIVE_INDEX.comment = Index of refraction used only by water. Higher values bend transmitted rays more strongly and increase grazing reflection.
+option.REFRACTIVE_INDEX.comment = Index of refraction for water only (real water is ~1.33). Controls refraction bending and grazing reflection.
 
 option.GLASS_REFRACTIVE_INDEX = Glass IOR
-option.GLASS_REFRACTIVE_INDEX.comment = Index of refraction used by glass and glass panes. It is evaluated independently from water throughout the path; ice uses its physical 1.31 value.
+option.GLASS_REFRACTIVE_INDEX.comment = Index of refraction for glass and panes (real glass is ~1.52). Ice uses its physical 1.31 value.
 
-option.MAX_WETNESS = Max Wetness
-option.MAX_WETNESS.comment = Maximum rain-induced wetness applied to materials. Higher values make porous surfaces darker and all wet surfaces smoother without changing substrate F0.
-
-# ===========================================================================
-# Parallax Occlusion Mapping
-# ===========================================================================
-option.POM_ENABLED = Parallax Mapping
-option.POM_ENABLED.comment = Enables parallax occlusion mapping on the camera-visible surface. It improves apparent depth in supported textures at extra texture-sampling cost.
+# -- Parallax Occlusion Mapping (POM) --
+option.POM_ENABLED = Parallax Occlusion Mapping
+option.POM_ENABLED.comment = Adds apparent 3D depth to textures with height maps on primary surfaces at extra texture-sampling cost.
 value.POM_ENABLED.1 = On
 value.POM_ENABLED.0 = Off
 
-option.POM_STEPS = POM Ray Steps
-option.POM_STEPS.comment = Number of linear ray-marching steps for parallax occlusion mapping. Higher values produce sharper displacement at higher GPU cost. Lower values are faster but can miss fine surface detail.
+option.POM_STEPS = Parallax Steps
+option.POM_STEPS.comment = Linear march steps for parallax relief. Higher values give sharper edges at higher GPU cost; lower values are faster.
 
-option.POM_DEPTH = POM Depth Scale
-option.POM_DEPTH.comment = Maximum apparent depth of surface displacement in world units. Higher values make bumps and crevices appear deeper. The visual effect depends on the underlying height-map texture.
+option.POM_DEPTH = Parallax Depth
+option.POM_DEPTH.comment = Maximum apparent surface displacement in blocks. Actual appearance depends on your resource pack's height maps.
 
-option.BINARY_SEARCH_STEPS = POM Refinement Steps
-option.BINARY_SEARCH_STEPS.comment = Binary search refinement iterations after the linear ray march. Higher values yield more precise surface intersection and sharper occlusion edges. Set to 0 to disable refinement (faster, softer results).
+option.BINARY_SEARCH_STEPS = Parallax Refinement
+option.BINARY_SEARCH_STEPS.comment = Binary refinement passes after linear marching for crisp parallax edges. Set to 0 to disable for extra speed.
 
 # ===========================================================================
-# Sparse Radiance Cache
+# 4. Radiance Cache
 # ===========================================================================
-option.RADIANCE_CACHE_SCREEN_L1 = Screen-space L1
-option.RADIANCE_CACHE_SCREEN_L1.comment = In EON mode, reuse validated diffuse lighting from the previous frame at the first secondary hit of a diffuse or reflection path if the surface is opaque. Cache misses resume normal tracing. Some diffuse paths trace without either cache to refresh history.
+option.RADIANCE_CACHE_SCREEN_L1 = Screen-Space L1 Cache
+option.RADIANCE_CACHE_SCREEN_L1.comment = Reuses previous-frame diffuse lighting when secondary rays hit opaque on-screen surfaces, greatly reducing tracing cost (requires EON Rough Diffuse).
 value.RADIANCE_CACHE_SCREEN_L1.0 = Off
 value.RADIANCE_CACHE_SCREEN_L1.1 = On
 
-option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = New Bricks per Frame
-option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = Limits physical brick allocations per frame. Lower values reduce frame-time spikes; higher values make newly visible geometry converge faster.
+option.RADIANCE_CACHE_TERRAIN_NEE = L2 Block Light Sampling
+option.RADIANCE_CACHE_TERRAIN_NEE.comment = Explicitly sample block lights at L2 path termination and probe hits. Turning this off uses probe hits on emitters, which may increase noise or slow convergence for small lights. Primary sampling is unchanged.
+value.RADIANCE_CACHE_TERRAIN_NEE.0 = Off
+value.RADIANCE_CACHE_TERRAIN_NEE.1 = On
 
-option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS = Resident Hysteresis
-option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS.comment = Gives resident bricks a priority advantage measured in 4-block distance buckets. Higher values improve stability but keep old bricks longer.
+option.VOXEL_SIZE = Cache Voxel Size
+option.VOXEL_SIZE.comment = Edge length of each world-space cache voxel. Smaller values capture finer indirect lighting detail using more cache bricks.
+suffix.VOXEL_SIZE = \ blocks
 
-option.RADIANCE_CACHE_MARK_TILE_SIZE = Request Sampling Tile
-option.RADIANCE_CACHE_MARK_TILE_SIZE.comment = Submits one geometry request sample per NxN screen tile. Smaller tiles improve coverage but execute more atomic request operations.
+option.RADIANCE_CACHE_UPDATE_PERIOD = Cache Update Interval
+option.RADIANCE_CACHE_UPDATE_PERIOD.comment = Frames between ray updates for resident cache voxels (new areas initialize immediately). Higher values save performance with slower dynamic-light response.
+
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = Diffuse Cache Start Bounce
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = Earliest diffuse bounce that reads the world-space cache (camera-visible surface is bounce 1). Higher values reduce voxel artifacts at higher ray cost.
+
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = Rough Reflection Cache Cutoff
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = Secondary reflections rougher than this threshold terminate into the cache. Lower is faster; higher keeps sharper secondary reflections.
+
+# -- Cache Advanced --
+option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = New Cache Bricks / Frame
+option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = Caps new physical cache bricks created per frame. Lower reduces frame spikes; higher converges newly explored areas faster.
+
+option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS = Brick Retention Margin
+option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS.comment = Priority buffer (in 4-block steps) protecting resident bricks from eviction. Higher improves stability; lower frees old regions faster.
+
+option.RADIANCE_CACHE_MARK_TILE_SIZE = Cache Scan Density
+option.RADIANCE_CACHE_MARK_TILE_SIZE.comment = Screen tile spacing for submitting cache allocation requests. Finer tiles cover faster with more atomic ops.
 value.RADIANCE_CACHE_MARK_TILE_SIZE.4 = 4x4 Fine
 value.RADIANCE_CACHE_MARK_TILE_SIZE.8 = 8x8 Balanced
 value.RADIANCE_CACHE_MARK_TILE_SIZE.16 = 16x16 Fast
 
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = Rough Specular Threshold
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = Minimum PSR-style cascaded roughness for terminating a secondary specular path into the radiance cache. Lower values are faster; higher values retain sharper reflections.
-
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = L2 Diffuse Start Bounce
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = First bounce at which the world-space L2 cache can replace diffuse continuation. Bounce 1 is the camera-visible surface. Higher values reduce voxel artifacts but trace more rays.
-
-option.VOXEL_SIZE = Cache Voxel Size
-option.VOXEL_SIZE.comment = Edge length of a single radiance-cache voxel in world units. Smaller voxels increase spatial precision and capture finer lighting detail, but require more bricks and memory to cover the same volume.
-suffix.VOXEL_SIZE = \ blocks
-
-option.RADIANCE_CACHE_MAX_HIST = Cache RIS Max M
-option.RADIANCE_CACHE_MAX_HIST.comment = Maximum effective candidate count retained by each voxel's temporal RIS reservoir. Higher values reuse important bright samples longer; lower values react faster when lighting or geometry changes.
-
-option.RADIANCE_CACHE_FILTER_MAX_HIST = Cache Smoothing Frames
-option.RADIANCE_CACHE_FILTER_MAX_HIST.comment = Temporal sample count used to accumulate the cache's directional MaxEnt moments directly. Higher values reduce directional and energy variance; lower values react faster and reduce lighting trails. Lighting, recursive feedback and cache path guiding all use this result.
-
-option.RADIANCE_CACHE_UPDATE_PERIOD = Cache Update Period
-option.RADIANCE_CACHE_UPDATE_PERIOD.comment = Number of frames between update rays for resident cache voxels. Newly allocated bricks are still fully initialized on their birth frame. A value of 4 reduces steady-state cache rays and Resolve work by about 75%; higher values are faster but respond and converge more slowly.
-
-option.RADIANCE_CACHE_RIS_GUIDING_STRENGTH = Cache RIS Guide Share
-option.RADIANCE_CACHE_RIS_GUIDING_STRENGTH.comment = Maximum fraction of a cache probe's total guided probability assigned to the temporal RIS direction proposal. It reaches this share only when the reservoir agrees with the stable MaxEnt field in direction and energy and has sufficient history. 0 disables RIS guiding.
-
-option.RADIANCE_CACHE_RIS_GUIDING_KAPPA = Cache RIS Guide Sharpness
-option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = Concentration of the continuous sampling lobe around the RIS-selected direction. Higher values can find compact lights faster but are more sensitive to stale or imprecise directions; lower values are more robust.
+option.RADIANCE_CACHE_FILTER_MAX_HIST = Cache Kish N_eff Cap
+option.RADIANCE_CACHE_FILTER_MAX_HIST.comment = Steady-state Kish effective sample count (N_eff) for cache temporal EMA. Higher reduces noise; lower reacts faster with less lag.
 
 # ===========================================================================
-# MaxEnt Diffuse Temporal
+# 5. Denoiser
 # ===========================================================================
-option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = Reprojection Depth Scale
-option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE.comment = Scales the depth half-extent of the temporal reprojection footprint trapezoid. Higher values accept history samples that are farther off the reconstructed surface plane, reducing resets but potentially leaking across thin geometry.
+option.MOMENT_HISTORY_CAP = Temporal History Limit
+option.MOMENT_HISTORY_CAP.comment = Maximum effective frames accumulated by temporal denoising. Higher is smoother; lower reacts faster to changes.
 
-option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = Diffuse Reprojection Radius
-option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS.comment = Diffuse temporal footprint radius in pixels. Larger values accept wider path reprojection motion.
+option.MOMENT_FAST_RESPONSE = Fast Lighting Response
+option.MOMENT_FAST_RESPONSE.comment = Detects sudden lighting changes (placing torches, opening doors) and resets stale history to reduce ghosting.
+
+option.MOMENT_DIFFUSE_LAMBDA = Diffuse Change Sensitivity
+option.MOMENT_DIFFUSE_LAMBDA.comment = How aggressively diffuse denoising discards history on lighting changes. Higher cuts lag at the cost of noise; 0 disables.
+
+option.MOMENT_SPECULAR_LAMBDA = Specular Change Sensitivity
+option.MOMENT_SPECULAR_LAMBDA.comment = How aggressively reflection denoising discards history on lighting changes. Higher cuts reflection lag at the cost of noise; 0 disables.
+
+option.MOMENT_ROUGHNESS_GATE = Roughness Edge Protection
+option.MOMENT_ROUGHNESS_GATE.comment = Prevents reflections from blurring across materials of different roughness and reduces history weight when roughness changes.
+
+option.MOMENT_SPECULAR_DIRECTION_SCALE = Direction Edge Protection
+option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = Prevents neighboring pixels with different reflection directions from blurring together. Higher keeps reflections crisper; 0 disables.
+
+# -- Diffuse Temporal --
+option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = Reprojection Depth Tolerance
+option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE.comment = Depth tolerance for matching previous-frame diffuse samples. Higher reduces motion resets; too high can leak across thin edges.
+
+option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = Reprojection Search Radius
+option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS.comment = Pixel tolerance radius for diffuse temporal reuse. Larger values retain more history during fast motion.
 suffix.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = \ px
 
-# ===========================================================================
-# MaxEnt Specular Temporal
-# ===========================================================================
-option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = Virtual History Rejection
-option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = Apply reflection-hit checks and confidence weights to virtual history. Turn off to reuse virtual history with partial coverage for comparison. Surface and motion checks apply in both modes.
+# -- Specular Temporal --
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = Strict Virtual Reflection Check
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = Applies strict hit and coverage checks to virtual-reflection history to reduce ghosting. Turn off for looser reuse when comparing.
 value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.0 = Off
 value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.1 = On
-option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = Disocclusion Threshold
-option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = Relative plane-distance tolerance for reprojected surfaces. Lower values reject more history; higher values can leak history across thin geometry.
 
-option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION = Lobe Fraction
-option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = Portion of the GGX lobe accepted during temporal reprojection. Lower values reject more history around view-dependent reflection changes.
+option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = Surface Occlusion Tolerance
+option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = Relative surface distance tolerance for reflection reprojection. Lower rejects occlusion edges more strictly; higher reduces flicker.
 
-option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = Specular Reprojection Radius
-option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = Specular temporal footprint radius in pixels. Larger values accept wider reflection reprojection motion.
+option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION = Reflection Angle Tolerance
+option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = Allowed GGX reflection lobe overlap as the view angle changes. Lower cuts view-dependent reflection lag with slightly more noise.
+
+option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = Reflection Search Radius
+option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = Pixel tolerance radius for specular temporal reuse during camera motion.
 suffix.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = \ px
 
-# ===========================================================================
-# Bloom
-# ===========================================================================
-option.CAMERA_VIGNETTE_STRENGTH = Camera Vignette Strength
-option.CAMERA_VIGNETTE_STRENGTH.comment = Mixes RT-projection and FOV-aware cos^4 lens falloff into the HDR scene before bloom. Zero disables it; one applies the ideal cos^4 law.
+option.MOMENT_SPECULAR_PROBE_MODE = Reflection Change Probe
+option.MOMENT_SPECULAR_PROBE_MODE.comment = Chooses how current reflections are compared against history. Denoised History is steadier; Paired Filtering compares raw temporal history directly.
+value.MOMENT_SPECULAR_PROBE_MODE.0 = Paired Filtering
+value.MOMENT_SPECULAR_PROBE_MODE.1 = Denoised History
 
+option.VPROJDIST_SKY = Sky Virtual Distance
+option.VPROJDIST_SKY.comment = Virtual distance (meters) tagging sky hits in specular/refraction denoising. Rarely needs adjustment.
+
+# ===========================================================================
+# 6. Bloom & Lens
+# ===========================================================================
 option.BLOOM_MIX = Bloom Strength
-option.BLOOM_MIX.comment = Fraction of the final image contributed by bloom. Zero disables bloom blending; high values can wash out local contrast.
-option.BLOOM_DIFFUSION_SCALE = Bloom Diffusion Scale
-option.BLOOM_DIFFUSION_SCALE.comment = Multiplies the Gaussian scattering radius of all RGB channels while preserving their wavelength ratios. Higher values produce a broader lens-scattering halo.
-option.BLOOM_CHROMATIC_SCATTER = Lens Wavelength Scattering
-option.BLOOM_CHROMATIC_SCATTER.comment = Sets the small-particle Rayleigh fraction of lens-scattering power. Zero approximates wavelength-independent large-particle forward scatter; one is the pure-Rayleigh upper limit. The variance-domain blend uses representative 611/549/464 nm RGB wavelengths; pure Rayleigh gives sigma ratios of approximately 0.807, 1.000 and 1.400.
+option.BLOOM_MIX.comment = Overall bloom blend weight. Set to 0 to disable; excessive values wash out local contrast.
+
+option.BLOOM_DIFFUSION_SCALE = Bloom Spread
+option.BLOOM_DIFFUSION_SCALE.comment = Scales the overall halo radius around bright lights while preserving color ratios.
+
+option.BLOOM_CHROMATIC_SCATTER = Bloom Color Dispersion
+option.BLOOM_CHROMATIC_SCATTER.comment = Wavelength-dependent Rayleigh fraction of lens bloom. 0 is neutral white bloom; higher widens blue-violet scatter.
+
+option.CAMERA_VIGNETTE_STRENGTH = Lens Vignette
+option.CAMERA_VIGNETTE_STRENGTH.comment = Physical wide-angle corner darkening (cos^4 falloff). 0 disables; 1 applies full physical falloff.
 
 # ===========================================================================
-# Exposure & Display
+# 7. Exposure & Adaptation
 # ===========================================================================
-option.DISPLAY_MAX_LUMINANCE = Exposure Peak Reference
-option.DISPLAY_MAX_LUMINANCE.comment = Brightness reference for automatic exposure. Higher values lower the target exposure. Set the native HDR output peak in HDR Mod's F9 menu.
+option.DISPLAY_PAPER_WHITE_LUMINANCE = Target Brightness
+option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = Target average brightness for auto-exposure. Higher makes the image brighter. Set native HDR paper white in HDR Mod (F9).
+
+option.DISPLAY_MAX_LUMINANCE = Peak Brightness Reference
+option.DISPLAY_MAX_LUMINANCE.comment = Reference display peak (nits) used by auto-exposure metering. Higher lowers exposure. Set native HDR peak in HDR Mod (F9).
 suffix.DISPLAY_MAX_LUMINANCE = \ nits
 
-option.DISPLAY_PAPER_WHITE_LUMINANCE = sRGB Exposure Target
-option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = Target sRGB brightness for the metered scene. Higher values raise the target exposure. Set native HDR paper white in HDR Mod's F9 menu.
+option.EXPOSURE_CURVE_K = Shadow Contrast Toe
+option.EXPOSURE_CURVE_K.comment = Deepens dark shadows before tone mapping. 0 disables; higher deepens shadow contrast.
 
-option.AUTO_EXPOSURE_OUTLIER_TOLERANCE = Auto-Exposure Outlier Tolerance
-option.AUTO_EXPOSURE_OUTLIER_TOLERANCE.comment = Controls the width of soft outlier weighting in log-luminance space. Lower values reject isolated bright and dark samples more aggressively; higher values let them influence exposure more strongly.
+option.AUTO_EXPOSURE_OUTLIER_TOLERANCE = Extreme Brightness Weight
+option.AUTO_EXPOSURE_OUTLIER_TOLERANCE.comment = Controls how strongly small ultra-bright or ultra-dark areas affect auto-exposure. Lower prevents small highlights from darkening the scene.
 
-option.EXPOSURE_CURVE_K = Exposure Shadow Toe
-option.EXPOSURE_CURVE_K.comment = Shapes the low-luminance response before tone mapping. Zero disables the toe. Higher values deepen shadows at a fixed exposure.
-
-option.PUPIL_MIN_DIAMETER_MM = Minimum Pupil Diameter
-option.PUPIL_MIN_DIAMETER_MM.comment = Smallest pupil diameter in bright conditions, in millimetres. It limits fast optical adaptation; slower retinal/neural adaptation still supplies the remaining exposure range, so this is not used as a total-exposure floor. A typical adult range is approximately 2–4 mm.
+option.PUPIL_MIN_DIAMETER_MM = Min Pupil Diameter
+option.PUPIL_MIN_DIAMETER_MM.comment = Smallest pupil size in bright light (mm), bounding fast optical adaptation; slower neural adaptation covers the rest. Typical adult: 2–4 mm.
 suffix.PUPIL_MIN_DIAMETER_MM = \ mm
 
-option.PUPIL_MAX_DIAMETER_MM = Maximum Pupil Diameter
-option.PUPIL_MAX_DIAMETER_MM.comment = Largest pupil diameter in dark conditions, in millimetres. It limits fast optical adaptation while slower retinal/neural adaptation continues in dark scenes. A typical adult range is approximately 6–8 mm; a 4 mm pupil represents 1x optical exposure.
+option.PUPIL_MAX_DIAMETER_MM = Max Pupil Diameter
+option.PUPIL_MAX_DIAMETER_MM.comment = Largest pupil size in dark scenes (mm), bounding fast optical adaptation (4 mm = 1x reference). Typical adult: 6–8 mm.
 suffix.PUPIL_MAX_DIAMETER_MM = \ mm
 
 # ===========================================================================
-# Advanced
+# 8. Debug & Compare
 # ===========================================================================
-option.VPROJDIST_SKY = Sky Virtual Distance
-option.VPROJDIST_SKY.comment = Virtual projected distance (meters) assigned to sky pixels in the specular and refraction denoisers. Used to tag infinity hits so the denoiser can identify sky regions. Rarely needs adjustment.
-
-# ===========================================================================
-# Debug
-# ===========================================================================
-option.DEBUG_RT_FORCE_GEOMETRY_NORMAL = RT Geometry Normals Only
-option.DEBUG_RT_FORCE_GEOMETRY_NORMAL.comment = Replaces normal-mapped shading normals with face-forward triangle geometry normals in every RT material evaluation and disables RT parallax occlusion mapping. Rasterized G-buffer materials are unchanged.
-value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.1 = On
-value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.0 = Off
-
-option.DEBUG_VIEW = Categorized Debug View
-option.DEBUG_VIEW.comment = Grouped by output, material, denoiser, refraction, cache, and motion. Scalar heat maps generally use blue for low, red for high, and magenta for invalid data.
+option.DEBUG_VIEW = Debug View
+option.DEBUG_VIEW.comment = Inspect intermediate buffers grouped by output, material, denoiser, refraction, cache, motion, and fog. Scalar heatmaps: blue = low, red = high, magenta = invalid.
 value.DEBUG_VIEW.0 = [Output] Final Composite
 value.DEBUG_VIEW.1 = [Output] Diffuse Lighting
 value.DEBUG_VIEW.2 = [Output] Specular Lighting
 value.DEBUG_VIEW.3 = [Output] Refraction Lighting
-value.DEBUG_VIEW.4 = [Output] Diffuse Irradiance, No Albedo
+value.DEBUG_VIEW.4 = [Output] Diffuse Irradiance (No Albedo)
 value.DEBUG_VIEW.5 = [Output] Primary-Surface Material Light
 value.DEBUG_VIEW.6 = [Output] Path Medium Emission
 value.DEBUG_VIEW.7 = [Output] Path Absorption Transmittance
@@ -253,52 +263,60 @@ value.DEBUG_VIEW.10 = [Material] Shading Normal
 value.DEBUG_VIEW.11 = [Material] Diffuse Albedo
 value.DEBUG_VIEW.12 = [Material] Specular Albedo
 value.DEBUG_VIEW.13 = [Material] GGX Alpha
-value.DEBUG_VIEW.20 = [Diffuse Denoiser] Committed Raw Temporal History
-value.DEBUG_VIEW.21 = [Diffuse Denoiser] Final Normalized Absolute First Moment
+value.DEBUG_VIEW.20 = [Diffuse Denoiser] Raw Temporal History
+value.DEBUG_VIEW.21 = [Diffuse Denoiser] Final Normalized First Moment
 value.DEBUG_VIEW.22 = [Diffuse Denoiser] Kish N_eff
-value.DEBUG_VIEW.23 = [Diffuse Denoiser] Baseline Temporal Update Weight
-value.DEBUG_VIEW.24 = [Diffuse Denoiser] Prepared MC Observation Variance
-value.DEBUG_VIEW.25 = [Diffuse Denoiser] Final Filtered MC Observation Variance
+value.DEBUG_VIEW.23 = [Diffuse Denoiser] Baseline Temporal Weight
+value.DEBUG_VIEW.24 = [Diffuse Denoiser] Prepared MC Variance
+value.DEBUG_VIEW.25 = [Diffuse Denoiser] Final Filtered MC Variance
 value.DEBUG_VIEW.26 = [Diffuse Denoiser] Gate-Filtered Current Estimate
 value.DEBUG_VIEW.27 = [Diffuse Denoiser] Gate Estimator Variance V_G
 value.DEBUG_VIEW.28 = [Diffuse Denoiser] Gate Resolved Current Weight Alpha
 value.DEBUG_VIEW.30 = [Specular Denoiser] Actual RT Sample Direction
 value.DEBUG_VIEW.31 = [Specular Denoiser] Current Tracking Hit Distance
-value.DEBUG_VIEW.32 = [Specular Denoiser] Committed Raw Temporal History
+value.DEBUG_VIEW.32 = [Specular Denoiser] Raw Temporal History
 value.DEBUG_VIEW.33 = [Specular Denoiser] Final Virtual-Image Normal
 value.DEBUG_VIEW.34 = [Specular Denoiser] Kish N_eff
-value.DEBUG_VIEW.35 = [Specular Denoiser] Resolved History Contribution 1-alpha
-value.DEBUG_VIEW.36 = [Specular Denoiser] Baseline Temporal Update Weight
-value.DEBUG_VIEW.37 = [Specular Denoiser] Prepared MC Observation Variance
-value.DEBUG_VIEW.38 = [Specular Denoiser] Final Filtered MC Observation Variance
+value.DEBUG_VIEW.35 = [Specular Denoiser] Resolved History Share 1-alpha
+value.DEBUG_VIEW.36 = [Specular Denoiser] Baseline Temporal Weight
+value.DEBUG_VIEW.37 = [Specular Denoiser] Prepared MC Variance
+value.DEBUG_VIEW.38 = [Specular Denoiser] Final Filtered MC Variance
 value.DEBUG_VIEW.39 = [Specular Denoiser] Gate-Filtered Current Estimate
-value.DEBUG_VIEW.40 = [Refraction] PSR Resolve Route
-value.DEBUG_VIEW.41 = [Refraction] Virtual Endpoint Distance
 value.DEBUG_VIEW.42 = [Specular Denoiser] Gate Estimator Variance V_G
 value.DEBUG_VIEW.43 = [Specular Denoiser] Gate Resolved Current Weight Alpha
+value.DEBUG_VIEW.40 = [Refraction] PSR Resolve Route
+value.DEBUG_VIEW.41 = [Refraction] Virtual Endpoint Distance
 value.DEBUG_VIEW.50 = [Path Guide] Final MaxEnt Direction
-value.DEBUG_VIEW.51 = [Radiance Cache] Surface History Sample + Surface Light
+value.DEBUG_VIEW.51 = [Radiance Cache] Surface History + Surface Light
 value.DEBUG_VIEW.52 = [Radiance Cache] Current Raw Irradiance
-value.DEBUG_VIEW.53 = [Radiance Cache] Temporal History Irradiance
-value.DEBUG_VIEW.54 = [Radiance Cache] History Sample Count M
+value.DEBUG_VIEW.54 = [Radiance Cache] Kish Effective Samples N_eff
 value.DEBUG_VIEW.55 = [Radiance Cache] Final Filtered Irradiance
 value.DEBUG_VIEW.60 = [Motion] Entity Match Status
 value.DEBUG_VIEW.61 = [Motion] Entity World Displacement
 value.DEBUG_VIEW.62 = [Motion] Primary-Surface Screen Velocity
+value.DEBUG_VIEW.70 = [Volumetric Fog] Pure Volumetric Sunlight
+value.DEBUG_VIEW.71 = [Volumetric Fog] Shaft Reprojection Depth
 
-option.MOMENT_HISTORY_CAP = Raw History Neff Limit
-option.MOMENT_HISTORY_CAP.comment = Effective sample limit used while calculating the raw temporal blend weight.
-option.MOMENT_FAST_RESPONSE = Fast Light Response
-option.MOMENT_FAST_RESPONSE.comment = Compare lighting in 4x4 probes.
-option.MOMENT_DIFFUSE_LAMBDA = Diffuse Response Lambda
-option.MOMENT_DIFFUSE_LAMBDA.comment = Sensitivity of the diffuse lighting-change detector relative to estimated noise. Higher values give the current frame more weight when lighting changes. Zero disables the diffuse fast response.
-option.MOMENT_SPECULAR_LAMBDA = Specular Response Lambda
-option.MOMENT_SPECULAR_LAMBDA.comment = Sensitivity of the reflection lighting-change detector at all roughnesses. Higher values reduce history lag and can expose more noise. Zero disables the specular fast response.
-option.MOMENT_SPECULAR_PROBE_MODE = Specular Response Probe
-option.MOMENT_SPECULAR_PROBE_MODE.comment = Current filtering compares the filtered RawRT probe with the 4x4 reduction of the reprojected full-resolution specular denoiser output. Paired filtering applies the probe filter to both RawRT and reprojected history taken before full-resolution spatial filtering. Both modes use specular reprojection, footprint confidence correction, and temporal roughness rejection.
-value.MOMENT_SPECULAR_PROBE_MODE.0 = Paired Filtering
-value.MOMENT_SPECULAR_PROBE_MODE.1 = Current Filtering
-option.MOMENT_ROUGHNESS_GATE = Specular Roughness Rejection
-option.MOMENT_ROUGHNESS_GATE.comment = Higher values reject neighbors with different roughness in full-resolution specular filtering and reduce history retention when the reprojected material roughness changes.
-option.MOMENT_SPECULAR_DIRECTION_SCALE = Specular Direction Rejection
-option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = Controls rejection of different reflection directions in the full-resolution spatial filter. Select 0 to disable this directional term.
+option.DEBUG_RT_FORCE_GEOMETRY_NORMAL = Force Geometry Normals
+option.DEBUG_TERRAIN_DI = Block Light Timing Test
+option.DEBUG_TERRAIN_DI.comment = White emitters bypass emitter shading. The unshadowed mode also skips block light visibility. Both change lighting. Restore Normal after profiling.
+value.DEBUG_TERRAIN_DI.0 = Normal
+value.DEBUG_TERRAIN_DI.1 = White with shadows
+value.DEBUG_TERRAIN_DI.2 = White without shadows
+option.DEBUG_RT_FORCE_GEOMETRY_NORMAL.comment = Ignores normal maps and parallax mapping on all RT surfaces, using raw triangle normals only (rasterized G-buffer unchanged).
+value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.1 = On
+value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.0 = Off
+
+# -- Diffuse Decoder Compare --
+option.DIFFUSE_CLOSURE = Diffuse Moment Decoder
+option.DIFFUSE_CLOSURE.comment = Reconstructs diffuse lighting from the same filtered moments. Hemisphere uses geometric normal for support and mapped normal for cosine response.
+value.DIFFUSE_CLOSURE.0 = Sphere g^-3
+value.DIFFUSE_CLOSURE.1 = Hemisphere g^-3
+
+option.DIFFUSE_CLOSURE_COMPARE = Decoder Split-Screen Compare
+option.DIFFUSE_CLOSURE_COMPARE.comment = Shows Sphere on the left and Hemisphere on the right using identical moment data.
+value.DIFFUSE_CLOSURE_COMPARE.0 = Off
+value.DIFFUSE_CLOSURE_COMPARE.1 = On
+
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT = Split Position
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = Horizontal split position (0 = full hemisphere, 1 = full sphere).

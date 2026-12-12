@@ -20,12 +20,25 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Preserve exported labels in reports. Only group by the underlying entry.
+COMPOSITE_RANGE = re.compile(r'(?:Iris/)?(composite\d+(?:_[a-z])?)(?:\.csh)?')
+RAY_RANGE = re.compile(r'Vulkanite/(ray\d+)')
+
+
+def pass_label(name):
+    match = COMPOSITE_RANGE.fullmatch(name) or RAY_RANGE.fullmatch(name)
+    return match[1] if match else name
+
+
 # Composite ranges for the current shaderpack schedule.
 SPATIAL_FILTER_SOURCES = ['denoiser/passes/spatial_pass.glsl',
                         'denoiser/core/spatial.glsl',
                         'denoiser/models/spatial_probe_model.glsl',
                         'denoiser/models/spatial_full_model.glsl']
 GROUPS = {
+    **{f'ray{n}_{role}': {'labels': [f'ray{n}'], 'sources': []}
+       for n, role in enumerate(('primary', 'diffuse', 'reflection', 'refraction',
+                                 'cache_allocation', 'cache_update', 'fog_shadow'))},
     'moment_guide_prepare': {'passes': [50],
                              'sources': ['denoiser/passes/prepare.glsl']},
     'moment_probe_reduce': {'passes': [51, 67],
@@ -77,6 +90,10 @@ SELECTED_METRICS = [
     'L1TEX Hit Rate [%]', 'L2 Hit Rate [%]',
     'Active Warps per Cycle All [%]', 'Active Warps per Cycle All',
     'Warps Issue Stalled Long Scoreboard L1 [%]',
+    'Warps Issue Stalled No Instruction [%]',
+    'Cumulative Warp Latency Shader AnyHit [%]',
+    'L1TEX Tag-Stage Sectors Local Load [%]',
+    'L1TEX Tag-Stage Sectors Local Store [%]',
     'Warps Issue Stalled Wait [%]', 'Warps Issue Stalled TEX Throttle [%]',
     'Warps Issue Stalled Math Pipe Throttle [%]',
     'Warps Issue Stalled Short Scoreboard [%]',
@@ -130,7 +147,7 @@ def aggregate_evidence(records, metrics, duplicate_of):
             continue
         children = []
         for child in range(index + 1, len(records)):
-            if not re.fullmatch(r'composite\d+(?:_[a-z])?', records[child]['Range']):
+            if not COMPOSITE_RANGE.fullmatch(records[child]['Range']):
                 break
             if child not in duplicate_of:
                 children.append(child)
@@ -171,14 +188,22 @@ def aggregate_evidence(records, metrics, duplicate_of):
     return aggregates
 
 
-def source_entries(range_name):
-    if not re.fullmatch(r'composite\d+(?:_[a-z])?', range_name):
+def source_entries(range_name, separate_publish=False):
+    ray = RAY_RANGE.fullmatch(range_name)
+    if ray:
+        path = ROOT / 'shaders' / (ray[1] + '.rgen')
+        return [path.relative_to(ROOT).as_posix()] if path.is_file() else []
+    if not COMPOSITE_RANGE.fullmatch(range_name):
         return []
+    if range_name.endswith('.csh'):
+        path = ROOT / 'shaders' / (pass_label(range_name) + '.csh')
+        return [path.relative_to(ROOT).as_posix()] if path.is_file() else []
     paths = set((ROOT / 'shaders').glob(range_name + '.*'))
     if '_' not in range_name:
         paths.update((ROOT / 'shaders').glob(range_name + '_[a-z].csh'))
     return [str(path.relative_to(ROOT)).replace('\\', '/')
             for path in sorted(paths)
+            if not (separate_publish and path.name == 'composite81.csh')
             if path.suffix in {'.csh', '.fsh', '.vsh'}]
 
 
@@ -201,9 +226,23 @@ def summarize(records, source, source_bytes):
 
     groups = []
     grouped_indices = set()
-    for name, definition in GROUPS.items():
-        members = [i for i in leaves if records[i]['Range'] in
-                   {'composite' + str(n) for n in definition['passes']}]
+    # Modern exports split specular publish (compute) and lighting (draw).
+    # Legacy exports may only provide one combined composite81 label.
+    labels = [pass_label(r['Range']) for r in records]
+    definitions = GROUPS.copy()
+    for i in leaves:
+        if labels[i] == 'composite81' and records[i]['Range'].endswith('.csh'):
+            labels[i] = 'composite81.csh'
+    separate_publish = 'composite81.csh' in labels
+    if separate_publish:
+        definitions.pop('specular_publish_and_lighting')
+        definitions['moment_specular_publish'] = {
+            'labels': ['composite81.csh'], 'sources': ['denoiser/passes/publish.glsl']}
+        definitions['composite_lighting'] = {
+            'passes': [81], 'sources': ['post/composite_lighting.glsl']}
+    for name, definition in definitions.items():
+        expected = definition.get('labels') or {f'composite{n}' for n in definition['passes']}
+        members = [i for i in leaves if labels[i] in expected]
         if not members:
             continue
         grouped_indices.update(members)
@@ -214,8 +253,8 @@ def summarize(records, source, source_bytes):
             'frame_percent': 100 * math.fsum(
                 records[i]['RelativeFrameDuration'] for i in members),
             'sources': ['shaders/' + p for p in definition['sources']],
-            'entry_sources': [p for i in members
-                              for p in source_entries(records[i]['Range'])],
+            'entry_sources': sorted({p for i in members
+                                     for p in source_entries(records[i]['Range'], separate_publish)}),
         }
         if 'investigate' in definition:
             group['candidate_investigation'] = definition['investigate']
@@ -271,7 +310,7 @@ def summarize(records, source, source_bytes):
             'counted_as_leaf': i in leaves,
             'duplicate_of': duplicates.get(i),
             'inferred_aggregate': i in parent_indices,
-            'sources': source_entries(record['Range']),
+            'sources': source_entries(record['Range'], separate_publish),
             'selected_metrics': {name: metrics[i].get(name)
                                  for name in SELECTED_METRICS},
             'raw': record,

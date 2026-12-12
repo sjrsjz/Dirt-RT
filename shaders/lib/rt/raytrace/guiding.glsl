@@ -67,7 +67,7 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
     }
 
     ivec2 size = ivec2(resolution_global);
-    vec2 pixelPosition = projected.xy * vec2(size);
+    vec2 pixelPosition = projected.xy * vec2(size) - 0.5;
     ivec2 origin = ivec2(floor(pixelPosition));
     vec2 f = fract(pixelPosition);
     vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y),
@@ -113,7 +113,7 @@ void prepareSpecularDenoisedSurfaceReprojection(uvec2 currentPixel,
                 || any(isinf(currentClip)))
             continue;
         vec2 currentHistoryPixel = (currentClip.xy / currentClip.w
-            * 0.5 + 0.5) * vec2(size);
+            * 0.5 + 0.5) * vec2(size) - 0.5;
         if (any(greaterThan(abs(currentHistoryPixel - vec2(currentPixel)),
                 vec2(MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS + 1e-5))))
             continue;

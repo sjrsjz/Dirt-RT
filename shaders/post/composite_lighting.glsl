@@ -95,6 +95,34 @@ void main() {
     return;
     #endif
 
+    #if DEBUG_VIEW == DEBUG_VIEW_VOLUME_FOG_SUNLIGHT
+    #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+    fragColor.xyz = fogFrameReady()
+        ? evaluateFogSunlightOnly(xy, pixelPrimaryRay, primaryDistance)
+        : vec3(1.0, 0.0, 1.0);
+    #else
+    fragColor.xyz = vec3(1.0, 0.0, 1.0);
+    #endif
+    return;
+    #elif DEBUG_VIEW == DEBUG_VIEW_VOLUME_FOG_DEPTH
+    #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
+    if (!fogFrameReady()) {
+        fragColor.xyz = vec3(1.0, 0.0, 1.0);
+    } else {
+        bool hasShaft;
+        float shaftDepth = evaluateFogShaftDepth(pixelPrimaryRay, primaryDistance, hasShaft);
+        float normDepth = log2(1.0 + max(shaftDepth, 0.0))
+            / log2(1.0 + max(VOLUMETRIC_FOG_DISTANCE, 1.0));
+        fragColor.xyz = hasShaft
+            ? jetColormap(clamp(normDepth, 0.0, 1.0))
+            : vec3(0.03);
+    }
+    #else
+    fragColor.xyz = vec3(1.0, 0.0, 1.0);
+    #endif
+    return;
+    #endif
+
     #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_FINAL_VIRTUAL_NORMAL
     if (surfaceMask < 0.5) {
         fragColor.xyz = vec3(0.0);
@@ -405,16 +433,11 @@ void main() {
                     RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1);
                 fragColor.xyz = radianceCacheValueValid(cache)
                     ? radianceCacheDiffuseIncident(cache, textureNormal) : vec3(0.0);
-            #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_HISTORY_IRRADIANCE
-                RadianceCache cache = loadRadianceCachePlanes(address,
-                    RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1);
-                fragColor.xyz = radianceCacheValueValid(cache)
-                    ? radianceCacheDiffuseIncident(cache, textureNormal) : vec3(0.0);
             #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_HISTORY_SAMPLE_COUNT
                 RadianceCache cache = loadRadianceCachePlanes(address,
-                    RC_PLANE_HISTORY_0, RC_PLANE_HISTORY_1);
-                fragColor.xyz = jetColormap(clamp(cache.M
-                    / max(float(RADIANCE_CACHE_MAX_HIST), 1.0), 0.0, 1.0));
+                    RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+                fragColor.xyz = jetColormap(clamp(cache.nEff
+                    / max(float(RADIANCE_CACHE_FILTER_MAX_HIST), 1.0), 0.0, 1.0));
             #else
                 RadianceCache cache = loadRadianceCachePlanes(address,
                     RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
@@ -486,7 +509,7 @@ void main() {
             if (abs(previousClip.w) < 1e-6) {
                 fragColor.xyz = vec3(1.0, 0.0, 1.0);
             } else {
-                vec2 currentUv = vec2(xy) / vec2(resolution_global);
+                vec2 currentUv = (vec2(xy) + 0.5) / vec2(resolution_global);
                 vec2 previousUv = previousClip.xy / previousClip.w * 0.5 + 0.5;
                 vec2 velocityPixels = (currentUv - previousUv)
                     * vec2(resolution_global);

@@ -35,7 +35,7 @@ vec3 applyCameraVignette(vec3 hdrColor, vec2 uv) {
 void main() {
     uvec2 xy = uvec2(gl_FragCoord.xy);
     vec4 scene = texture(colortex0, texCoord);
-#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC
+#if DEBUG_VIEW_VARIANCE_DIAGNOSTIC || DEBUG_VIEW == DEBUG_VIEW_VOLUME_FOG_DEPTH
     fragColor = vec4(scene.rgb, 1.0);
     return;
 #endif

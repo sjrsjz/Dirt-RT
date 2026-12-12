@@ -110,7 +110,7 @@ RtTextureFootprint surfaceTextureFootprint(SurfaceRayPayload hit, SurfaceGeometr
     vec3 planeNormal = rtTexturePlaneNormal(gradientU, gradientV, surface.normal);
     if (bounce == 0u) {
         return rtPrimaryTextureFootprint(rayOrigin + direction * hit.distance,
-            planeNormal, gradientU, gradientV, vec2(gl_LaunchIDEXT.xy), vec2(gl_LaunchSizeEXT.xy),
+            planeNormal, gradientU, gradientV, vec2(gl_LaunchIDEXT.xy) + vec2(0.5), vec2(gl_LaunchSizeEXT.xy),
             cam.corners[0], cam.corners[1], cam.corners[2], cam.corners[3],
             cam.viewInverse, rtTaaJitter(cam.frameId));
     }

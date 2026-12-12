@@ -2,245 +2,255 @@
 # Dirt RT — 简体中文 (Simplified Chinese) Localization
 # ===========================================================================
 
-# -- Screen groups --
+# -- 菜单分组 --
 screen.RAY_TRACING = 光线追踪
-screen.MATERIAL = 材质
-screen.DIFFUSE_CLOSURE = 漫反射方向响应
-screen.POM = 视差遮蔽映射
-screen.RADIANCE_CACHE = 稀疏辐射率缓存
-screen.MAXENT_DENOISER = 矩降噪器
-screen.MAXENT_DIFFUSE_TEMPORAL = 漫反射时域
-screen.MAXENT_SPECULAR_TEMPORAL = 镜面时域
-screen.BLOOM = 泛光
-screen.EXPOSURE_DISPLAY = 曝光与显示
-screen.ADVANCED = 高级
-screen.FOG = 体积雾
-screen.DEBUG = 调试
+screen.PATH_GUIDING = 路径引导与 RIS
+screen.ATMOSPHERE_FOG = 天空与体积光
+screen.MATERIAL = 材质与表面
+screen.POM = 视差凹凸贴图
+screen.RADIANCE_CACHE = 辐射率缓存
+screen.RADIANCE_CACHE_ADVANCED = 缓存高级参数
+screen.DENOISER = 降噪器
+screen.DENOISER_DIFFUSE_TEMPORAL = 漫反射时域重投影
+screen.DENOISER_SPECULAR_TEMPORAL = 镜面时域重投影
+screen.BLOOM_LENS = 泛光与镜头
+screen.EXPOSURE = 曝光与人眼适应
+screen.DEBUG = 调试与对比
+screen.DIFFUSE_CLOSURE = 漫反射解码器对比
 
 # ===========================================================================
-# 光线追踪
+# 1. 光线追踪
 # ===========================================================================
 option.RAY_BOUNCES = 光线弹射次数
-option.RAY_BOUNCES.comment = 每条相机路径最多访问的表面数。增加跳数可保留更深层的间接光与透射，但会直接增加 GPU 开销。
-option.TERRAIN_LIGHT_BVH = 地形发光面采样（LightBVH）
-option.TERRAIN_LIGHT_BVH.comment = 在首跳漫反射和满足条件的首次反射命中处采样地形发光面。需要支持 LightBVH 的 Vulkanite。
-option.TERRAIN_DI_RIS_CANDIDATES = 地形直射光 RIS 候选数
-option.TERRAIN_DI_RIS_CANDIDATES.comment = 用上一帧入射波瓣为 LightBVH 候选打分，选中一个候选后追踪可见性。设为 1 使用单候选 NEE，设为 0 关闭首跳漫反射的地形发光面 NEE。
-option.TERRAIN_DI_RIS_STRENGTH = 地形直射光 RIS 引导强度
-option.TERRAIN_DI_RIS_STRENGTH.comment = 控制重投影波瓣对发光面候选打分的影响。设为 0 使用普通单候选 NEE。
+option.RAY_BOUNCES.comment = 每条光线最多弹射几次。次数越高，室内间接光和玻璃折射越准确，但更吃显卡性能。
 
-option.PATH_GUIDING_STRENGTH = 路径引导强度
-option.PATH_GUIDING_STRENGTH.comment = 漫反射路径的 MaxEnt 引导强度，同时控制辐射率缓存探针的 MaxEnt+RIS 总引导概率；缓存探针始终保留至少 10% 均匀球面采样。提高可加快稳定场景收敛，过高则可能在光照变化后增加延迟或方差。
+option.TERRAIN_LIGHT_BVH = 方块光源直接采样
+option.TERRAIN_LIGHT_BVH.comment = 开启后使用 LightBVH 直接采样火把、萤石等发光方块，大幅降低人工光源噪点（需支持 LightBVH 的 Vulkanite）。
 
-option.SPECULAR_PATH_GUIDING_STRENGTH = 镜面路径引导
-option.SPECULAR_PATH_GUIDING_STRENGTH.comment = 将上一帧最终去噪的 qLi 分布混入首个非 delta GGX 反射采样。方向集中度和有效重投影覆盖率会自动降低引导概率，并始终保留至少 25% 的 VNDF 采样。设为 0 可恢复纯 VNDF 采样。
+option.FIREFLY_SUPPRESSION_MULTIPLIER = 高亮噪点抑制
+option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = 按当前画面曝光限制后续弹射产生的极端孤立亮点（萤火虫）。调低抑制更强，过低会压暗明亮间接光。
 
-option.SUN_PATH_ROTATION = 日照路径旋转
-option.SUN_PATH_ROTATION.comment = 类似纬度地绕世界 X 轴倾斜太阳和月亮的视运动路径，只改变光照方向，不改变昼夜长度。30° 对应当前大气模型的北纬 30° 春季晴空标定基准。
+option.GI_CLAMP_MAX = 间接光亮度上限
+option.GI_CLAMP_MAX.comment = 间接光照进入降噪器前的硬亮度上限，防止极少数异常高亮样本污染历史帧。
+
+# -- 路径引导与 RIS --
+option.PATH_GUIDING_STRENGTH = 漫反射路径引导
+option.PATH_GUIDING_STRENGTH.comment = 让漫反射光线更倾向于射向已知的明亮方向，加快室内与暗处收敛；过高在光照突变时可能略有滞后。
+
+option.SPECULAR_PATH_GUIDING_STRENGTH = 镜面反射路径引导
+option.SPECULAR_PATH_GUIDING_STRENGTH.comment = 利用上一帧降噪后的反射光照引导粗糙镜面采样，降低高光噪点；设为 0 恢复纯物理 BRDF 采样。
+
+option.TERRAIN_DI_RIS_CANDIDATES = 光源 RIS 候选数
+option.TERRAIN_DI_RIS_CANDIDATES.comment = 主表面漫反射和镜面反射每次评估的光源数。1 为单候选，0 仅关闭主表面方块光源直接采样。二级缓存和水下采样单独处理。
+
+option.TERRAIN_DI_RIS_STRENGTH = 光源 RIS 引导强度
+option.TERRAIN_DI_RIS_STRENGTH.comment = 控制上一帧光照方向对候选打分的影响。设为 0 时漫反射使用单候选，镜面反射仍按反射分布选择候选。
+
+# ===========================================================================
+# 2. 天空与体积光
+# ===========================================================================
+option.ATMOSPHERE_LUT = 物理大气散射
+option.ATMOSPHERE_LUT.comment = 在主世界启用物理瑞利/米氏散射、臭氧吸收与远景空气透视。关闭后退回轻量解析天空。
+
+option.SUN_PATH_ROTATION = 太阳轨道倾角
+option.SUN_PATH_ROTATION.comment = 倾斜太阳与月亮的运行轨道（类似调整地理纬度），只改变光照角度，不影响昼夜时长。30° 为大气模型标定基准。
 suffix.SUN_PATH_ROTATION = °
 
-option.ATMOSPHERE_LUT = 实时大气 LUT
-option.ATMOSPHERE_LUT.comment = 在主世界启用瑞利散射、米氏散射、臭氧吸收和空气透视。关闭后使用解析式天空。
+option.VOLUMETRIC_FOG = 太阳体积光
+option.VOLUMETRIC_FOG.comment = 在主世界启用太阳光柱（丁达尔效应）与局部高度雾。依赖「物理大气散射」。
 
-option.VOLUMETRIC_FOG = 太阳体积雾
-option.VOLUMETRIC_FOG.comment = 半分辨率积分太阳光的单次散射，并计算地形半影。使用实时大气 LUT。
-option.VOLUMETRIC_FOG_EXTINCTION = 雾消光系数
-option.VOLUMETRIC_FOG_EXTINCTION.comment = 晴天海平面及以下每格雾的消光系数。降雨会增加雾密度。
-option.VOLUMETRIC_FOG_DISTANCE = 体积雾距离
-option.VOLUMETRIC_FOG_DISTANCE.comment = 相机视锥体积分局部雾的距离，单位为方块。
+option.VOLUMETRIC_FOG_EXTINCTION = 体积雾浓度
+option.VOLUMETRIC_FOG_EXTINCTION.comment = 晴天海平面及以下的基础雾气浓度，雨天会自动加浓。
+
+option.VOLUMETRIC_FOG_DISTANCE = 体积雾最大距离
+option.VOLUMETRIC_FOG_DISTANCE.comment = 体积光与局部雾的渲染半径（方块）。调大可看到更远的光柱，也会略微增加开销。
 suffix.VOLUMETRIC_FOG_DISTANCE = \ 格
 
-option.END_SKYBOX = 末地天空盒
-option.END_SKYBOX.comment = 控制末地是否使用符文环与星云天空。关闭后使用开销较低的大气散射备用天空。
+option.END_SKYBOX = 末地天空风格
+option.END_SKYBOX.comment = 切换末地的天空渲染方式。「大气散射」开销更低。
 value.END_SKYBOX.1 = 符文环 + 星云
 value.END_SKYBOX.0 = 大气散射
 
-option.FIREFLY_SUPPRESSION_MULTIPLIER = 萤火虫抑制
-option.FIREFLY_SUPPRESSION_MULTIPLIER.comment = 按曝光后的亮度限制后续弹射的高亮贡献。降低此值可更强地抑制萤火虫噪点，也可能使高亮的间接光变暗。
-
-option.GI_CLAMP_MAX = GI 硬截断
-option.GI_CLAMP_MAX.comment = 间接光照在 MaxEnt 编码前的硬上限（逐通道）。防止单条路径的离群值破坏光场历史的稳定性。提高可给高亮间接光更多余量，降低可更激进地抑制极端萤火虫。
-
 # ===========================================================================
-# 材质
+# 3. 材质与表面
 # ===========================================================================
-option.RT_ENTITY_PBR = 实体 LabPBR
-option.RT_ENTITY_PBR.comment = 读取实体法线和镜面贴图。需要支持实体 PBR 的 Vulkanite。
+option.RT_ENTITY_PBR = 实体 PBR 贴图
+option.RT_ENTITY_PBR.comment = 读取生物与实体的 LabPBR 法线和镜面贴图（需支持实体 PBR 的 Vulkanite）。
 value.RT_ENTITY_PBR.0 = 关
 value.RT_ENTITY_PBR.1 = 开
-option.EON_ENABLED = EON 粗糙漫反射
-option.EON_ENABLED.comment = 使用能量守恒的 Oren--Nayar 漫反射模型并通过 MaxEnt 积分重建。粗糙表面的角度响应和白炉能量守恒更准确，但会增加着色器开销。
-value.EON_ENABLED.1 = 启用
+
+option.EON_ENABLED = 粗糙漫反射（EON）
+option.EON_ENABLED.comment = 启用能量守恒的粗糙表面漫反射模型，让泥土、石头等粗糙材质的明暗过渡更真实，略微增加开销。
+value.EON_ENABLED.1 = 开启
 value.EON_ENABLED.0 = 关闭（旧模型）
 
-option.DIFFUSE_CLOSURE = 漫反射解码器
-option.DIFFUSE_CLOSURE.comment = 使用同一组滤波后的方向矩重建漫反射。半球模式以几何法线确定支撑域，以纹理法线查询余弦响应；EON 粗糙度修正仍使用现有近似。
-value.DIFFUSE_CLOSURE.0 = 球面 g^-3
-value.DIFFUSE_CLOSURE.1 = 半球 g^-3
-
-option.DIFFUSE_CLOSURE_COMPARE = 解码器分屏对比
-option.DIFFUSE_CLOSURE_COMPARE.comment = 左侧球面，右侧半球，使用完全相同的采样和滤波方向矩。开启后覆盖单独选择的解码器。
-value.DIFFUSE_CLOSURE_COMPARE.0 = 关闭
-value.DIFFUSE_CLOSURE_COMPARE.1 = 开启
-
-option.DIFFUSE_CLOSURE_COMPARE_SPLIT = 对比分界位置
-option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = 球面与半球的水平分界位置。0 为全屏半球，1 为全屏球面。
-
-option.EMISSION_INTENSITY = 自发光强度
-option.EMISSION_INTENSITY.comment = 调节带 LabPBR 自发光数据的材质所发出的光照强度。
+option.EMISSION_INTENSITY = 自发光亮度
+option.EMISSION_INTENSITY.comment = 调节带 LabPBR 自发光数据的方块与材质的发光强度。
 suffix.EMISSION_INTENSITY = ×
 
+option.MAX_WETNESS = 雨天表面湿润度
+option.MAX_WETNESS.comment = 下雨时地表变湿的最大程度。调高后多孔材质会变深、所有淋雨表面更光滑反光。
+
 option.REFRACTIVE_INDEX = 水折射率
-option.REFRACTIVE_INDEX.comment = 仅用于水的折射率。数值越高，折射弯曲越强，掠射角反射也越明显。
+option.REFRACTIVE_INDEX.comment = 仅控制水面的折射弯曲与掠射反光强度（真实水约为 1.33）。
 
 option.GLASS_REFRACTIVE_INDEX = 玻璃折射率
-option.GLASS_REFRACTIVE_INDEX.comment = 玻璃和玻璃板使用的折射率；整个路径中均与水分开计算，冰固定使用物理值 1.31。
+option.GLASS_REFRACTIVE_INDEX.comment = 控制玻璃与玻璃板的折射率（真实玻璃约为 1.52）；冰固定使用物理值 1.31。
 
-option.MAX_WETNESS = 最大湿度
-option.MAX_WETNESS.comment = 雨水可施加到材质上的最大湿润程度。提高后多孔表面会更暗，所有湿表面会更光滑，但不会修改基底 F0。
-
-# ===========================================================================
-# 视差遮蔽映射
-# ===========================================================================
-option.POM_ENABLED = 视差映射
-option.POM_ENABLED.comment = 为相机可见的首个表面启用视差遮蔽映射。可增强受支持纹理的凹凸深度感，但会增加纹理采样开销。
+# -- 视差凹凸贴图 (POM) --
+option.POM_ENABLED = 视差凹凸贴图
+option.POM_ENABLED.comment = 为支持高度图的材质启用视差凹凸效果，增强砖缝、石块等表面立体感，会增加贴图采样开销。
 value.POM_ENABLED.1 = 开启
 value.POM_ENABLED.0 = 关闭
 
-option.POM_STEPS = POM 步进步数
-option.POM_STEPS.comment = 视差遮蔽映射的线性光线步进步数。提高可产生更锐利的位移效果，但 GPU 开销更高。降低可提升性能，但可能丢失精细表面细节。
+option.POM_STEPS = 视差采样步数
+option.POM_STEPS.comment = 视差光线步进的次数。调高立体边缘更锐利，但更耗性能；调低更流畅但大倾角下可能出现分层。
 
-option.POM_DEPTH = POM 深度缩放
-option.POM_DEPTH.comment = 表面位移的最大视觉深度（世界单位）。提高可使凹凸和缝隙看起来更深。实际视觉效果取决于底层的高度纹理。
+option.POM_DEPTH = 视差凹凸深度
+option.POM_DEPTH.comment = 表面凹凸的最大视觉深度（方块单位）。调高起伏更明显，实际观感取决于材质包的高度图。
 
-option.BINARY_SEARCH_STEPS = POM 细化次数
-option.BINARY_SEARCH_STEPS.comment = 线性步进后的二分搜索细化迭代次数。提高能获得更精确的表面交点和更锐利的遮蔽边缘。设为 0 可禁用细化（更快，效果更柔和）。
+option.BINARY_SEARCH_STEPS = 视差边缘细化
+option.BINARY_SEARCH_STEPS.comment = 步进后的二分细化次数。调高可让凹凸边缘更精确锐利；设为 0 关闭细化以换取性能。
 
 # ===========================================================================
-# 稀疏辐射率缓存
+# 4. 辐射率缓存
 # ===========================================================================
-option.RADIANCE_CACHE_SCREEN_L1 = 屏幕空间 L1
-option.RADIANCE_CACHE_SCREEN_L1.comment = 在 EON 模式下，漫反射或镜面反射路径首次续追命中不透明表面时，可复用通过校验的上一帧漫反射光照。缓存未命中时继续追踪。少量漫反射路径绕过两级缓存，提供新的历史样本。
+option.RADIANCE_CACHE_SCREEN_L1 = 屏幕空间一级缓存
+option.RADIANCE_CACHE_SCREEN_L1.comment = 次级反弹命中屏幕内不透明表面时，直接复用上一帧的漫反射光照，大幅节省追踪开销（需开启 EON 粗糙漫反射）。
 value.RADIANCE_CACHE_SCREEN_L1.0 = 关
 value.RADIANCE_CACHE_SCREEN_L1.1 = 开
 
-option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = 每帧新分配体素块
-option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = 限制每帧物理体素块分配数量。数值越低越能抑制帧时间尖峰，数值越高则新出现的几何体收敛越快。
+option.RADIANCE_CACHE_TERRAIN_NEE = 二级缓存方块光源直接采样
+option.RADIANCE_CACHE_TERRAIN_NEE.comment = 开启时在路径终止于二级缓存及探针命中表面时显式采样方块光源。关闭后改用探针击中发光面的贡献，小光源可能更嘈杂或收敛更慢。主表面采样保持不变。
+value.RADIANCE_CACHE_TERRAIN_NEE.0 = 关
+value.RADIANCE_CACHE_TERRAIN_NEE.1 = 开
 
-option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS = 驻留页滞回距离
-option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS.comment = 以 4 方块距离桶为单位提高已驻留体素块的优先级。数值越高越稳定，但旧体素块保留时间也越长。
-
-option.RADIANCE_CACHE_MARK_TILE_SIZE = 请求采样区块
-option.RADIANCE_CACHE_MARK_TILE_SIZE.comment = 每个 NxN 屏幕像素区块提交一次几何请求。区块越小覆盖越完整，但原子请求次数越多。
-value.RADIANCE_CACHE_MARK_TILE_SIZE.4 = 4x4 精细
-value.RADIANCE_CACHE_MARK_TILE_SIZE.8 = 8x8 均衡
-value.RADIANCE_CACHE_MARK_TILE_SIZE.16 = 16x16 性能
-
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = 粗糙镜面终止阈值
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = 次级镜面路径进入辐射率缓存前所需的最小 PSR 级联粗糙度。数值越低性能越高，数值越高则能保留更清晰的反射。
-
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = L2 漫反射起始跳数
-option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = 世界空间 L2 缓存可替代漫反射续追的最早跳数。相机可见的第一个表面记为第 1 跳。数值越高，体素伪影越少，追踪的光线越多。
-
-option.VOXEL_SIZE = 缓存体素尺寸
-option.VOXEL_SIZE.comment = 单个辐射率缓存体素的边长（世界单位）。数值越小空间精度越高，可捕获更精细的光照细节，但覆盖相同体积需要更多体素块和内存。
+option.VOXEL_SIZE = 缓存体素大小
+option.VOXEL_SIZE.comment = 世界空间辐射率缓存的单个网格边长。越小间接光空间细节越精细，但占用更多缓存块。
 suffix.VOXEL_SIZE = \ 格
 
-option.RADIANCE_CACHE_MAX_HIST = 缓存 RIS 最大 M
-option.RADIANCE_CACHE_MAX_HIST.comment = 每个缓存体素的时域 RIS Reservoir 最多保留的有效候选数。数值越高越容易长期复用重要亮样本；数值越低，对光照或几何变化的响应越快。
+option.RADIANCE_CACHE_UPDATE_PERIOD = 缓存更新间隔
+option.RADIANCE_CACHE_UPDATE_PERIOD.comment = 已驻留缓存每隔几帧更新一次光线（新区域首帧立即初始化）。调高可大幅省性能，但动态光照变化响应稍慢。
 
-option.RADIANCE_CACHE_FILTER_MAX_HIST = 缓存平滑帧数
-option.RADIANCE_CACHE_FILTER_MAX_HIST.comment = 用于直接累计缓存方向性 MaxEnt 矩的时域样本数。数值越高，方向与能量的方差越低；数值越低，对光照或几何变化的响应越快、拖影越少。实际光照、递归反馈和缓存路径引导均读取该结果。
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = 漫反射接入跳数
+option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = 漫反射光线从第几跳开始改读世界空间缓存（相机直视表面为第 1 跳）。调高可减少体素块感，但追踪更多光线。
 
-option.RADIANCE_CACHE_UPDATE_PERIOD = 缓存更新周期
-option.RADIANCE_CACHE_UPDATE_PERIOD.comment = 已驻留缓存体素每隔多少帧追踪一次更新光线。新分配体素块仍会在首帧完整初始化。数值 4 可将稳态缓存光线和 Resolve 工作量降低约 75%；更高数值性能更好，但动态光照响应和样本收敛更慢。
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = 粗糙反射接入阈值
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = 次级反射的粗糙度高于此值时直接读取缓存并停止追踪。调低性能更高，调高能保留更清晰的二次反射。
 
-option.RADIANCE_CACHE_RIS_GUIDING_STRENGTH = 缓存 RIS 引导占比
-option.RADIANCE_CACHE_RIS_GUIDING_STRENGTH.comment = 从缓存探针的总引导概率中分配给时域 RIS 方向提议的最大比例。只有 Reservoir 与稳定 MaxEnt 光场的方向和能量一致且历史充足时才会达到该比例；0 表示关闭 RIS 引导。
+# -- 缓存高级参数 --
+option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME = 每帧新增缓存块上限
+option.RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME.comment = 限制每帧最多新建多少个物理缓存块。调低可减少跑图帧时间尖峰，调高则新场景收敛更快。
 
-option.RADIANCE_CACHE_RIS_GUIDING_KAPPA = 缓存 RIS 引导锐度
-option.RADIANCE_CACHE_RIS_GUIDING_KAPPA.comment = RIS 选中方向周围连续采样波瓣的集中度。数值越高越聚焦，可能更快命中紧凑光源，但对过期或不精确方向更敏感；数值越低越稳健。
+option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS = 旧缓存块保留缓冲
+option.RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS.comment = 给已存在缓存块的淘汰缓冲距离（每档 4 格）。调高可减少视角移动时的反复重建，但旧区域释放更慢。
+
+option.RADIANCE_CACHE_MARK_TILE_SIZE = 缓存扫描密度
+option.RADIANCE_CACHE_MARK_TILE_SIZE.comment = 每隔多少屏幕像素采样一次来请求分配缓存块。越精细覆盖越快，但原子写入开销更高。
+value.RADIANCE_CACHE_MARK_TILE_SIZE.4 = 4×4 精细
+value.RADIANCE_CACHE_MARK_TILE_SIZE.8 = 8×8 均衡
+value.RADIANCE_CACHE_MARK_TILE_SIZE.16 = 16×16 性能
+
+option.RADIANCE_CACHE_FILTER_MAX_HIST = 缓存有效样本上限
+option.RADIANCE_CACHE_FILTER_MAX_HIST.comment = 缓存时域 EMA 的稳态 Kish 有效样本数 N_eff 上限。调高间接光更稳、噪点更少，调低响应更快、拖影更少。
 
 # ===========================================================================
-# MaxEnt 漫反射时域
+# 5. 降噪器
 # ===========================================================================
-option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = 重投影深度缩放
-option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE.comment = 缩放时域重投影足迹梯形的深度半范围。提高可接受离重建表面平面更远的历史样本，减少重置但可能跨薄几何体泄漏。
+option.MOMENT_HISTORY_CAP = 时域累积上限
+option.MOMENT_HISTORY_CAP.comment = 降噪器最多累计多少帧历史样本。调高画面更平滑，调低对动态变化响应更快。
 
-option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = 漫反射重投影半径
-option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS.comment = 漫反射时域路径足迹的像素半径。提高会允许更宽的路径重投影运动。
+option.MOMENT_FAST_RESPONSE = 动态光照快速响应
+option.MOMENT_FAST_RESPONSE.comment = 自动检测局部光照突变（如放拆火把、开关门），及时丢弃过期历史以减少拖影。
+
+option.MOMENT_DIFFUSE_LAMBDA = 漫反射变化灵敏度
+option.MOMENT_DIFFUSE_LAMBDA.comment = 控制漫反射检测到光照变化时重置历史的积极程度。调高拖影更少但噪点增加；设为 0 关闭。
+
+option.MOMENT_SPECULAR_LAMBDA = 反射变化灵敏度
+option.MOMENT_SPECULAR_LAMBDA.comment = 控制镜面反射检测到光照变化时重置历史的积极程度。调高减少反射拖影但噪点增加；设为 0 关闭。
+
+option.MOMENT_ROUGHNESS_GATE = 粗糙度边界保护
+option.MOMENT_ROUGHNESS_GATE.comment = 防止不同粗糙度材质之间的反射互相模糊，并在材质粗糙度突变时降低旧历史权重。
+
+option.MOMENT_SPECULAR_DIRECTION_SCALE = 反射方向边界保护
+option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = 防止主反射方向不同的相邻像素互相糊在一起。调高反射细节更锐利，设为 0 关闭。
+
+# -- 漫反射时域重投影 --
+option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE = 深度重投影容差
+option.MAXENT_DIFFUSE_TEMPORAL_DEPTH_SCALE.comment = 控制历史样本允许偏离当前表面的深度容差。调高减少运动重置，过高可能在薄墙或边缘处串光。
+
+option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = 重投影搜索半径
+option.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS.comment = 漫反射时域复用的像素容差半径。调大可在运动中保留更多历史，过高可能轻微变糊。
 suffix.MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS = \ 像素
 
-# ===========================================================================
-# MaxEnt 镜面时域
-# ===========================================================================
-option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = 虚像历史拒绝
-option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = 启用虚像历史的反射命中校验和置信度降权。关闭后可按有效样本的部分覆盖率复用虚像历史，便于对照测试。两种模式都执行主表面和运动校验。
+# -- 镜面时域重投影 --
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION = 反射虚像严格校验
+option.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.comment = 对镜像重投影的历史样本做严格反射命中与覆盖率检查，减轻倒影拖影；关闭后复用更宽松，便于对比。
 value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.0 = 关
 value.MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION.1 = 开
-option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = 解遮挡阈值
-option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = 重投影表面的相对平面距离容差。降低会拒绝更多历史，提高则可能使历史越过薄小几何体。
 
-option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION = 镜面波瓣比例
-option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = 时域重投影允许的 GGX 波瓣比例。降低会在视角相关的反射变化处拒绝更多历史。
+option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD = 表面遮挡容差
+option.MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD.comment = 判断重投影前后是否落在同一反射表面的距离容差。调低更积极丢弃遮挡边缘历史，调高减少闪烁但可能跨边漏光。
 
-option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = 镜面重投影半径
-option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = 镜面时域足迹的像素半径。提高会允许更宽的反射重投影运动。
+option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION = 反射视角容差
+option.MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION.comment = 视角变化时允许复用反射波瓣的比例。调低减少转视角时的反射拖影，但会略增噪点。
+
+option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = 反射搜索半径
+option.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS.comment = 镜面反射时域复用的像素容差半径。调大可在快速移动时保留更多反射历史。
 suffix.MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS = \ 像素
 
-# ===========================================================================
-# 泛光
-# ===========================================================================
-option.CAMERA_VIGNETTE_STRENGTH = 摄像机暗角强度
-option.CAMERA_VIGNETTE_STRENGTH.comment = 在生成泛光前，将基于 RT 投影与视场角的 cos^4 镜头衰减混入 HDR 场景。0 为关闭，1 为理想 cos^4 衰减。
+option.MOMENT_SPECULAR_PROBE_MODE = 反射变化检测方式
+option.MOMENT_SPECULAR_PROBE_MODE.comment = 选择如何对比当前帧与历史反射。「对比降噪历史」更稳；「成对滤波」直接对比原始时域历史，对变化更敏感。
+value.MOMENT_SPECULAR_PROBE_MODE.0 = 成对滤波
+value.MOMENT_SPECULAR_PROBE_MODE.1 = 对比降噪历史
 
+option.VPROJDIST_SKY = 天空虚拟距离
+option.VPROJDIST_SKY.comment = 降噪器用来标识天空无穷远命中的虚拟距离（米），一般无需修改。
+
+# ===========================================================================
+# 6. 泛光与镜头
+# ===========================================================================
 option.BLOOM_MIX = 泛光强度
-option.BLOOM_MIX.comment = 最终画面中泛光所占的混合比例。设为 0 可关闭泛光；过高会冲淡局部对比度。
-option.BLOOM_DIFFUSION_SCALE = 泛光扩散尺度
-option.BLOOM_DIFFUSION_SCALE.comment = 同时缩放 RGB 三通道的高斯散射半径，并保留由波长决定的比例。数值越高，晶状体散射光晕越宽。
-option.BLOOM_CHROMATIC_SCATTER = 晶状体波长散射
-option.BLOOM_CHROMATIC_SCATTER.comment = 控制晶状体散射功率中的小粒子瑞利分量。0 近似波长无关的大粒子前向散射，1 是纯瑞利散射上限。系统在方差域按 RGB 约 611/549/464 nm 的代表波长混合；纯瑞利对应约 0.807/1.000/1.400 的红绿蓝 sigma 比例。
+option.BLOOM_MIX.comment = 最终画面中泛光的混合比例。设为 0 关闭泛光，过高会冲淡画面对比度。
+
+option.BLOOM_DIFFUSION_SCALE = 泛光扩散范围
+option.BLOOM_DIFFUSION_SCALE.comment = 整体缩放高光光晕的扩散半径。调大后亮源周围的柔光范围更广。
+
+option.BLOOM_CHROMATIC_SCATTER = 泛光色散比例
+option.BLOOM_CHROMATIC_SCATTER.comment = 控制光晕中按红绿蓝波长分离的瑞利散射比例。0 为中性无色散光晕，越高蓝紫边缘散射越宽。
+
+option.CAMERA_VIGNETTE_STRENGTH = 镜头暗角强度
+option.CAMERA_VIGNETTE_STRENGTH.comment = 模拟广角镜头的自然边缘渐暗（cos^4 衰减）。0 为关闭，1 为完整物理暗角。
 
 # ===========================================================================
-# 曝光与显示
+# 7. 曝光与人眼适应
 # ===========================================================================
-option.DISPLAY_MAX_LUMINANCE = 曝光峰值参考
-option.DISPLAY_MAX_LUMINANCE.comment = 自动曝光使用的亮度参考值。提高此值会降低目标曝光。原生 HDR 的输出峰值在 HDR Mod 的 F9 菜单中设置。
+option.DISPLAY_PAPER_WHITE_LUMINANCE = 自动曝光目标亮度
+option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = 自动曝光试图将场景平均亮度维持到的目标值。调高画面整体更亮；原生 HDR 纸白请在 HDR Mod 菜单（F9）设置。
+
+option.DISPLAY_MAX_LUMINANCE = 曝光参考峰值
+option.DISPLAY_MAX_LUMINANCE.comment = 自动曝光测光用的峰值参考亮度（尼特）。调高会降低目标曝光；原生 HDR 输出峰值请在 HDR Mod 菜单（F9）设置。
 suffix.DISPLAY_MAX_LUMINANCE = \ 尼特
 
-option.DISPLAY_PAPER_WHITE_LUMINANCE = sRGB 曝光目标
-option.DISPLAY_PAPER_WHITE_LUMINANCE.comment = 自动曝光为测光区域设定的 sRGB 目标亮度。提高此值会提高目标曝光。原生 HDR 纸白在 HDR Mod 的 F9 菜单中设置。
+option.EXPOSURE_CURVE_K = 暗部压暗曲线
+option.EXPOSURE_CURVE_K.comment = 在色调映射前加深暗部阴影对比度。0 为关闭，调高阴影更深邃。
 
-option.AUTO_EXPOSURE_OUTLIER_TOLERANCE = 自动曝光离群容差
-option.AUTO_EXPOSURE_OUTLIER_TOLERANCE.comment = 控制对数亮度空间中离群样本的软权重宽度。数值越低，越激进地剔除孤立的极亮和极暗样本；数值越高，这些样本对自动曝光的影响越强。
-
-option.EXPOSURE_CURVE_K = 曝光暗部曲线
-option.EXPOSURE_CURVE_K.comment = 调整色调映射前的低亮度响应。设为 0 时关闭。曝光相同时，提高此值会压暗阴影。
+option.AUTO_EXPOSURE_OUTLIER_TOLERANCE = 极端明暗影响权重
+option.AUTO_EXPOSURE_OUTLIER_TOLERANCE.comment = 控制极亮（如太阳/火把）或极暗小区域对自动曝光的影响权重。调低可避免小块高光把整个画面拉暗。
 
 option.PUPIL_MIN_DIAMETER_MM = 最小瞳孔直径
-option.PUPIL_MIN_DIAMETER_MM.comment = 明亮环境中瞳孔能够收缩到的最小直径，单位为毫米。它限制快速的光学适应；较慢的视网膜/神经适应仍会完成剩余曝光调节，因此不会把该值错误地当作总曝光下限。典型成人约为 2–4 mm。
+option.PUPIL_MIN_DIAMETER_MM.comment = 强光下瞳孔收缩的下限（毫米），控制亮处快速适应幅度，其余范围由慢速视觉适应完成。成人一般为 2–4 mm。
 suffix.PUPIL_MIN_DIAMETER_MM = \ 毫米
 
 option.PUPIL_MAX_DIAMETER_MM = 最大瞳孔直径
-option.PUPIL_MAX_DIAMETER_MM.comment = 黑暗环境中瞳孔能够扩张到的最大直径，单位为毫米。它限制快速的光学适应，较慢的视网膜/神经适应会继续调节暗部。典型成人约为 6–8 mm；系统以 4 mm 瞳孔作为 1 倍光学曝光参考。
+option.PUPIL_MAX_DIAMETER_MM.comment = 暗处瞳孔扩张的上限（毫米），控制暗处快速适应幅度（以 4 mm 为 1× 基准）。成人一般为 6–8 mm。
 suffix.PUPIL_MAX_DIAMETER_MM = \ 毫米
 
 # ===========================================================================
-# 高级
+# 8. 调试与对比
 # ===========================================================================
-option.VPROJDIST_SKY = 天空虚拟距离
-option.VPROJDIST_SKY.comment = 在镜面和折射降噪器中分配给天空像素的虚拟投影距离（米）。用于标记无穷远命中，使降噪器能识别天空区域。通常无需调整。
-
-# ===========================================================================
-# 调试
-# ===========================================================================
-option.DEBUG_RT_FORCE_GEOMETRY_NORMAL = RT 仅使用几何法线
-option.DEBUG_RT_FORCE_GEOMETRY_NORMAL.comment = 所有 RT 材质求值均以面向入射射线的三角形几何法线替换纹理着色法线，并停用 RT 视差遮蔽映射；光栅化 G-buffer 材质不受影响。
-value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.1 = 开启
-value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.0 = 关闭
-
-option.DEBUG_VIEW = 分类调试视图
-option.DEBUG_VIEW.comment = 按输出、材质、降噪、折射、缓存和运动分类。标量热图通常为蓝色低、红色高；洋红色表示无效数据。
+option.DEBUG_VIEW = 调试视图
+option.DEBUG_VIEW.comment = 按输出、材质、降噪、折射、缓存、运动与体积光分类查看中间缓冲。标量热图一般蓝低红高，洋红表示无效数据。
 value.DEBUG_VIEW.0 = 【输出】最终合成
 value.DEBUG_VIEW.1 = 【输出】漫反射光照
 value.DEBUG_VIEW.2 = 【输出】镜面反射光照
@@ -253,52 +263,60 @@ value.DEBUG_VIEW.10 = 【材质】着色法线
 value.DEBUG_VIEW.11 = 【材质】漫反射反照率
 value.DEBUG_VIEW.12 = 【材质】镜面反照率
 value.DEBUG_VIEW.13 = 【材质】GGX Alpha
-value.DEBUG_VIEW.20 = 【漫反射降噪】提交的原始时域历史
-value.DEBUG_VIEW.21 = 【漫反射降噪】最终归一化绝对一阶矩
+value.DEBUG_VIEW.20 = 【漫反射降噪】原始时域历史
+value.DEBUG_VIEW.21 = 【漫反射降噪】最终归一化一阶矩
 value.DEBUG_VIEW.22 = 【漫反射降噪】Kish N_eff
 value.DEBUG_VIEW.23 = 【漫反射降噪】时域基础更新权重
-value.DEBUG_VIEW.24 = 【漫反射降噪】准备后的MC观测方差
-value.DEBUG_VIEW.25 = 【漫反射降噪】最终滤波MC观测方差
-value.DEBUG_VIEW.26 = 【漫反射降噪】门控滤波后的本帧估计
+value.DEBUG_VIEW.24 = 【漫反射降噪】准备后 MC 观测方差
+value.DEBUG_VIEW.25 = 【漫反射降噪】最终滤波 MC 方差
+value.DEBUG_VIEW.26 = 【漫反射降噪】门控滤波本帧估计
 value.DEBUG_VIEW.27 = 【漫反射降噪】门控估计器方差 V_G
 value.DEBUG_VIEW.28 = 【漫反射降噪】门控最终当前权重 α
 value.DEBUG_VIEW.30 = 【镜面降噪】RT 实际采样方向
 value.DEBUG_VIEW.31 = 【镜面降噪】当前跟踪命中距离
-value.DEBUG_VIEW.32 = 【镜面降噪】提交的原始时域历史
+value.DEBUG_VIEW.32 = 【镜面降噪】原始时域历史
 value.DEBUG_VIEW.33 = 【镜面降噪】最终虚像法线
 value.DEBUG_VIEW.34 = 【镜面降噪】Kish N_eff
 value.DEBUG_VIEW.35 = 【镜面降噪】最终历史贡献 1-α
 value.DEBUG_VIEW.36 = 【镜面降噪】时域基础更新权重
-value.DEBUG_VIEW.37 = 【镜面降噪】准备后的MC观测方差
-value.DEBUG_VIEW.38 = 【镜面降噪】最终滤波MC观测方差
-value.DEBUG_VIEW.39 = 【镜面降噪】门控滤波后的本帧估计
-value.DEBUG_VIEW.40 = 【折射】PSR 解析路径
-value.DEBUG_VIEW.41 = 【折射】虚像端点距离
+value.DEBUG_VIEW.37 = 【镜面降噪】准备后 MC 观测方差
+value.DEBUG_VIEW.38 = 【镜面降噪】最终滤波 MC 方差
+value.DEBUG_VIEW.39 = 【镜面降噪】门控滤波本帧估计
 value.DEBUG_VIEW.42 = 【镜面降噪】门控估计器方差 V_G
 value.DEBUG_VIEW.43 = 【镜面降噪】门控最终当前权重 α
+value.DEBUG_VIEW.40 = 【折射】PSR 解析路径
+value.DEBUG_VIEW.41 = 【折射】虚像端点距离
 value.DEBUG_VIEW.50 = 【路径引导】最终 MaxEnt 方向
-value.DEBUG_VIEW.51 = 【辐射缓存】表面历史采样加首表面光
+value.DEBUG_VIEW.51 = 【辐射缓存】表面历史 + 首表面光
 value.DEBUG_VIEW.52 = 【辐射缓存】本帧原始辐照度
-value.DEBUG_VIEW.53 = 【辐射缓存】时域历史辐照度
-value.DEBUG_VIEW.54 = 【辐射缓存】历史样本数 M
+value.DEBUG_VIEW.54 = 【辐射缓存】Kish 有效样本数 N_eff
 value.DEBUG_VIEW.55 = 【辐射缓存】最终滤波辐照度
 value.DEBUG_VIEW.60 = 【运动】实体匹配状态
 value.DEBUG_VIEW.61 = 【运动】实体世界位移
 value.DEBUG_VIEW.62 = 【运动】主表面屏幕速度
+value.DEBUG_VIEW.70 = 【体积光】纯体积阳光散射
+value.DEBUG_VIEW.71 = 【体积光】光柱重投影深度
 
-option.MOMENT_HISTORY_CAP = 原始时域有效样本上限
-option.MOMENT_HISTORY_CAP.comment = 计算原始时域混合权重时使用的有效样本数上限。
-option.MOMENT_FAST_RESPONSE = 快速光响应
-option.MOMENT_FAST_RESPONSE.comment = 在 4×4 探针上检测光照变化。
-option.MOMENT_DIFFUSE_LAMBDA = 漫反射响应 λ
-option.MOMENT_DIFFUSE_LAMBDA.comment = 控制漫反射光照变化检测对估计噪声的敏感度。提高此值可在光照变化时增大当前帧权重。设为 0 时关闭漫反射的快速响应。
-option.MOMENT_SPECULAR_LAMBDA = 镜面响应 λ
-option.MOMENT_SPECULAR_LAMBDA.comment = 控制各粗糙度下镜面光照变化检测的敏感度。提高此值可减轻历史拖影，也可能留下更多噪声。设为 0 时关闭镜面的快速响应。
-option.MOMENT_SPECULAR_PROBE_MODE = 镜面响应探针
-option.MOMENT_SPECULAR_PROBE_MODE.comment = 当前帧滤波将滤过的 RawRT 探针与上一帧全分辨率镜面降噪输出比较，历史先重投影，再做 4×4 聚合。成对滤波对 RawRT 和重投影后的原始时域历史各做一次探针滤波。两种模式均应用镜面重投影、投影足迹置信度修正和时域粗糙度拒绝。
-value.MOMENT_SPECULAR_PROBE_MODE.0 = 成对滤波
-value.MOMENT_SPECULAR_PROBE_MODE.1 = 当前帧滤波
-option.MOMENT_ROUGHNESS_GATE = 镜面粗糙度拒绝
-option.MOMENT_ROUGHNESS_GATE.comment = 提高此值可加强全分辨率镜面空域的粗糙度拒绝，并在重投影前后材质粗糙度变化时降低历史权重。
-option.MOMENT_SPECULAR_DIRECTION_SCALE = 镜面角向拒绝强度
-option.MOMENT_SPECULAR_DIRECTION_SCALE.comment = 控制全分辨率镜面空间滤波对主反射方向差的拒绝程度。设为 0 关闭这项角向权重。
+option.DEBUG_RT_FORCE_GEOMETRY_NORMAL = 强制仅用几何法线
+option.DEBUG_TERRAIN_DI = 方块光源耗时测试
+option.DEBUG_TERRAIN_DI.comment = 仅供性能排查。白光模式跳过发光面材质求值，无阴影模式还跳过方块光源可见性检测。两者均改变光照，测试后请恢复正常。
+value.DEBUG_TERRAIN_DI.0 = 正常
+value.DEBUG_TERRAIN_DI.1 = 白光，保留阴影
+value.DEBUG_TERRAIN_DI.2 = 白光，无阴影
+option.DEBUG_RT_FORCE_GEOMETRY_NORMAL.comment = 忽略所有光追材质的法线贴图和视差凹凸，仅使用方块原始几何法线（不影响光栅化部分），用于排查法线问题。
+value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.1 = 开启
+value.DEBUG_RT_FORCE_GEOMETRY_NORMAL.0 = 关闭
+
+# -- 漫反射解码器对比 --
+option.DIFFUSE_CLOSURE = 漫反射矩解码器
+option.DIFFUSE_CLOSURE.comment = 从同一组滤波后的方向矩重建漫反射光照。「半球」以几何法线为支撑域、纹理法线求余弦响应。
+value.DIFFUSE_CLOSURE.0 = 球面 g^-3
+value.DIFFUSE_CLOSURE.1 = 半球 g^-3
+
+option.DIFFUSE_CLOSURE_COMPARE = 解码器分屏对比
+option.DIFFUSE_CLOSURE_COMPARE.comment = 开启后左屏显示球面解码、右屏显示半球解码，两者输入数据完全一致。
+value.DIFFUSE_CLOSURE_COMPARE.0 = 关闭
+value.DIFFUSE_CLOSURE_COMPARE.1 = 开启
+
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT = 分屏位置
+option.DIFFUSE_CLOSURE_COMPARE_SPLIT.comment = 球面与半球分屏对比的水平分割线位置（0 为全屏半球，1 为全屏球面）。

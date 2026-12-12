@@ -23,8 +23,14 @@ void main() {
     uvec2 current = uvec2(uint(frame_id), FOG_SHADOW_READY);
     bool ready = all(equal(fogShadowAtlas.frame, current))
         && all(equal(imageSize(solarFogShadowBounds), FOG_SHADOW_BOUNDS_SIZE));
-    if (lane == 0u && all(equal(group, ivec2(0))))
+    if (lane == 0u && all(equal(group, ivec2(0)))) {
+        solarFogPrevFrame = solarFogFrame;
         solarShadowImageFrame = ready ? current : uvec2(uint(frame_id), 0u);
+        if (ready) {
+            solarFogWarpCenter = fogShadowAtlas.warpCenter;
+            solarFogWarpFrame = current;
+        }
+    }
     if (!ready || any(greaterThanEqual(group, ivec2(FOG_SHADOW_COARSE_WIDTH)))) return;
 
     // Each workgroup reduces one 16-by-16 tile. Each lane first reads a 2-by-2 quad.

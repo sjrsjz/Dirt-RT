@@ -96,6 +96,23 @@ bool evaluateSpecularBRDF(
     return valid;
 }
 
+// Lightweight GGX VNDF directional PDF for candidate scoring (e.g. specular RIS).
+// Shares the exact support and formula of evaluateSpecularBRDF() without computing
+// Fresnel or masking-shadowing along L.
+float evaluateSpecularVndfPdf(
+    vec3 wo, vec3 wi, vec3 macroNormal, float rough, float viewDenominator
+) {
+    float NoL = dot(macroNormal, wi);
+    if (NoL <= 1e-5) return 0.0;
+    HalfVector hv = computeHalfVector(wo, wi);
+    float NoH = dot(macroNormal, hv.H);
+    float VoH = abs(dot(wo, hv.H));
+    if (!hv.valid || NoH <= 1e-5 || VoH <= 1e-5) return 0.0;
+    vec3 tangent = cross(macroNormal, hv.H);
+    float D = GGX_D(NoH, dot(tangent, tangent), rough);
+    return D / (2.0 * viewDenominator);
+}
+
 // NEE needs f*NoL and q; continuation additionally consumes the analytic
 // response above. The compiler drops the unused response for this overload.
 bool evaluateSpecularBRDF(

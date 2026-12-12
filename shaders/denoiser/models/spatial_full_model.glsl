@@ -130,7 +130,9 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             0.128709748, vec2(0.598358929, 0.345732957), 0.508619428, false);
     }
 #elif MOMENT_LEVEL == 4
-    uint code = texelFetch(momentFilterTable, p & 255, 0).x;
+    // Share only the rotating L4/L5 angles within each 2x2 block. Keep the
+    // static L6 angle per pixel to avoid a persistent grid in the response.
+    uint code = texelFetch(momentFilterTable, (p >> 1) & 255, 0).x;
     code = (code + ((uint(frame_id) * 0x9e3779b9u) >> 24u)) & 255u;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);
@@ -168,7 +170,7 @@ void momentFilterTaps(inout MomentSpatialSum sum, MomentState center,
             0.136464566, vec2(0.636330545, 0.349677294), 0.633661389, false);
     }
 #elif MOMENT_LEVEL == 5
-    uint code = texelFetch(momentFilterTable, p & 255, 0).y;
+    uint code = texelFetch(momentFilterTable, (p >> 1) & 255, 0).y;
     code = (code + ((uint(frame_id) * 0x6a09e667u) >> 24u)) & 255u;
     float angle = (float(code) + 0.5) * 0.02454369260617026;
     float sn = sin(angle), cs = cos(angle);

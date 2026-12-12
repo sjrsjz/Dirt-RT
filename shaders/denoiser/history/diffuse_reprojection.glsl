@@ -79,8 +79,9 @@ bool buildDiffuseTemporalFootprint(uvec2 currentPixel,
 
     float radius = max(
         float(MAXENT_DIFFUSE_TEMPORAL_REPROJECTION_RADIUS), 0.5);
-    vec2 pixelMin = vec2(currentPixel) - radius;
-    vec2 pixelMax = vec2(currentPixel) + radius;
+    vec2 pixelCenter = vec2(currentPixel) + 0.5;
+    vec2 pixelMin = pixelCenter - radius;
+    vec2 pixelMax = pixelCenter + radius;
     vec3 corner0, corner1, corner2, corner3;
     if (!diffuseTemporalPlanePoint(vec2(pixelMin.x, pixelMin.y),
             currentPosition, footprint.geometryNormal, cameraDelta,
@@ -155,7 +156,7 @@ bool diffuseTemporalFootprintContains(vec3 historyPosition,
 float diffuseTemporalHistoryArea(uvec2 pixel, vec3 position, vec3 normal,
         mat3 rays, vec2 currentSize, mat4 historyProjection,
         vec4 historyClip, vec2 historySize) {
-    vec2 ndc = vec2(pixel) / currentSize * 2.0 - 1.0;
+    vec2 ndc = (vec2(pixel) + 0.5) / currentSize * 2.0 - 1.0;
     vec3 ray = rays * vec3(ndc, 1.0);
     float incidence = dot(normal, ray);
     if (abs(incidence) <= 1e-6 * length(ray)) return 1.0;
@@ -217,7 +218,7 @@ void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
     }
 
     vec2 previousCoordinate = previousScreen.xy
-        * vec2(resolution_global);
+        * vec2(resolution_global) - 0.5;
     ivec2 previousBase = ivec2(floor(previousCoordinate));
     vec2 previousFraction = fract(previousCoordinate);
     MomentSum raw = momentBeginSum();

@@ -24,7 +24,8 @@ import re
 
 import yaml
 
-from analyze_gpu_profile import aggregate_evidence, exact_duplicates, metric_values
+from analyze_gpu_profile import (COMPOSITE_RANGE, RAY_RANGE, aggregate_evidence,
+                                 exact_duplicates, metric_values, pass_label)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +48,10 @@ KEY_METRICS = [
     'Warps Issue Stalled MIO Throttle MIO [%]',
     'Warps Issue Stalled Barrier [%]', 'Warps Issue Stalled Membar [%]',
     'Warps Issue Stalled Not Selected [%]',
+    'Warps Issue Stalled No Instruction [%]',
+    'Cumulative Warp Latency Shader AnyHit [%]',
+    'L1TEX Tag-Stage Sectors Local Load [%]',
+    'L1TEX Tag-Stage Sectors Local Store [%]',
     'L1TEX TEX Data Wavefronts [%]', 'L1TEX LSU Data Wavefronts [%]',
     'L1TEX LSU Data Wavefronts Shared Mem [%]',
     'L1TEX Filter Stage Wavefronts [%]', 'L1TEX Hit Rate [%]',
@@ -282,9 +287,11 @@ def groups(profiles):
         expected = [f'composite{n}' for n in numbers]
         snapshots = {}
         for profile in profiles:
-            members = [r for r in profile['ranges_in_original_order'] if r['range'] in expected and r['counted_as_leaf']]
+            members = [r for r in profile['ranges_in_original_order']
+                       if r['counted_as_leaf'] and pass_label(r['range']) in expected]
+            present = {pass_label(r['range']) for r in members}
             row = {'member_labels': [r['range'] for r in members],
-                   'missing_labels': [n for n in expected if n not in {r['range'] for r in members}],
+                   'missing_labels': [n for n in expected if n not in present],
                    'semantic_equivalence': 'unverified',
                    'frame_percent': math.fsum(r['frame_percent'] for r in members)}
             for metric in ['GR Cycles Elapsed', 'Threads Launched CS', 'Threads Launched PS', 'Dispatch Started', 'Draw Started']:
@@ -340,7 +347,7 @@ def write_reports(report, output):
               'this proxy is not milliseconds, instructions per pixel, or proof of equivalent useful work.', '',
               '| Range | ' + ' | '.join(labels) + ' |', '| --- | ' + ' | '.join('---:' for _ in labels) + ' |']
     for row in report['aligned_ranges']:
-        if not re.fullmatch(r'composite\d+', row['range']):
+        if not (COMPOSITE_RANGE.fullmatch(row['range']) or RAY_RANGE.fullmatch(row['range'])):
             continue
         cells = []
         for label in labels:
