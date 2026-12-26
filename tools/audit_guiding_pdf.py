@@ -61,7 +61,7 @@ source += function('shaders/lib/rt/raytrace/bounces.glsl', 'void handleFirstBoun
 source += '''
 uniform float auditCosRadius;
 #undef ATMOSPHERE_LUT
-bool traceSunVisibility(vec3 origin, vec3 direction, bool inside, out vec3 transmittance) {
+bool traceSunVisibility(vec3 origin, vec3 direction, int medium, out vec3 transmittance) {
     transmittance=vec3(1); return true;
 }
 vec4 sampleSkySunDisc(float altitude, vec3 direction, vec3 lightDir) {return vec4(1);}
@@ -102,7 +102,7 @@ void main() {
         : vec4(0);
     vec3 sunWi,sunLi; float lightPdf;
     outputs[i].lightMoment=vec4(0);
-    if (sampleDirectSun(vec3(0),ng,ng,-auditSunAxis,false,inputs[i].solar.xy,
+    if (sampleDirectSun(vec3(0),ng,ng,-auditSunAxis,0,inputs[i].solar.xy,
             sunWi,sunLi,lightPdf)) {
         float q=primaryGuideMixturePdf(guide,1.0/(2.0*PI),sunWi);
         outputs[i].lightMoment=vec4(sunWi,1)*sunLi.r

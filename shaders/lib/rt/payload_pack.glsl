@@ -15,7 +15,7 @@ uint rtGeometryKey(uint instance, uint geometryIndex) {
 }
 
 uint rtGeometrySlot(uint key) {
-    return key & ~ENTITY_INSTANCE_FLAG;
+    return key & 0x3fffffu;
 }
 
 bool isTransmissiveBlock(int blockID) {

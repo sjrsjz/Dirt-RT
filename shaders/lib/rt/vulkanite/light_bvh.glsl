@@ -169,27 +169,6 @@ bool vltSampleTerrainLight(vec3 point, vec3 normal, vec3 randoms, out VltLightSa
     return result.pdf > 0.0;
 }
 
-bool vltIsTerrainLightQuad(uint geometry, uint primitive) {
-    if (geometry >= vltLightBvh.header.z) return false;
-    uint lookupStart = vltLightBvh.header.y / 4u - 1u;
-    uvec3 range = vltLightBvh.records[lookupStart + geometry].xyz;
-    if (range.z == 0u) return false;
-
-    VltLightNode top = vltTopNode(range.x);
-    VltLightSection section = vltSectionAt(top);
-    VltQuadLookup lookup = VltQuadLookup(uint64_t(section) + uint64_t(section.header.y) * 4ul);
-    uint quad = primitive >> 1u;
-    uint first = range.y;
-    uint end = first + range.z;
-    uint limit = end;
-    while (first < end) {
-        uint mid = first + (end - first) / 2u;
-        if (lookup.entries[mid].x < quad) first = mid + 1u;
-        else end = mid;
-    }
-    return first != limit && lookup.entries[first].x == quad;
-}
-
 float vltTerrainLightPdf(vec3 point, vec3 normal, vec3 hit, uint geometry, uint primitive) {
     if (geometry >= vltLightBvh.header.z) return 0.0;
     uint lookupStart = vltLightBvh.header.y / 4u - 1u;

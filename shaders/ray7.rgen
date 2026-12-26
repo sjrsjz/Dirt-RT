@@ -1,0 +1,5 @@
+#version 460 core
+// Joint primary lighting, after both GI passes have published their guides.
+#define PRIMARY_DI_PASS
+#define FIRST_LOBE_DIFFUSE
+#include "/lib/rt/raytrace_rgen.glsl"

@@ -78,11 +78,11 @@ void main() {
     }
     float baseAlpha = alpha;
 #ifdef MOMENT_FAST_RESPONSE
-    if (alpha < 1.0)
+    if (valid && alpha < 1.0)
         alpha += (1.0 - alpha) * momentUpsampleResponse(p, ivec2(resolution_global));
 #endif
-    MomentState newState = valid ? momentTemporal(current, old, alpha) : momentEmpty();
-    uvec4 words = momentPack(newState);
+    MomentState result = valid ? momentTemporal(current, old, alpha) : momentEmpty();
+    uvec4 words = momentPack(result);
 
 #if MOMENT_SPECULAR
     imageStore(colorimg5, p, words);
@@ -107,14 +107,14 @@ void main() {
 #endif
 #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_PREPARED_MONTE_CARLO_VARIANCE
     debugWriteSpecularPreparedMonteCarloStandardDeviation(pixel,
-        valid ? sqrt(momentGatePopulation(newState, 1.8594836).x) : -1.0);
+        valid ? sqrt(momentGatePopulation(result, 1.8594836).x) : -1.0);
 #endif
 #else
     imageStore(colorimg4, p, words);
     diffuseBuffer.data[addr(DIF_N_HIST, pixel)] = words;
     if (valid) {
         writeDiffuseHistGeo(pixel, reconstructPrimaryRelativePosition(pixel, distance),
-            readDiffuseGeometryNormal(pixel), momentNeff(newState.q));
+            readDiffuseGeometryNormal(pixel), momentNeff(result.q));
     } else {
         writeDiffuseHistGeoInvalid(pixel);
     }
@@ -126,7 +126,7 @@ void main() {
 #endif
 #if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_PREPARED_MONTE_CARLO_VARIANCE
     debugWriteDiffusePreparedMonteCarloStandardDeviation(pixel,
-        valid ? sqrt(momentGatePopulation(newState, 1.8594836).x) : -1.0);
+        valid ? sqrt(momentGatePopulation(result, 1.8594836).x) : -1.0);
 #endif
 #endif
 }

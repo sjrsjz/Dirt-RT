@@ -36,25 +36,24 @@ bool radianceCacheResolvedPoolAddressHasHistory(
     return radianceCacheAddressStructurallyValid(a)
         && rcLoad(rcMetaAddress(a.slot, RC_META_BIRTH_FRAME)) != rcFrameTag(frameStamp);
 }
-RadianceCache loadRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane0, uint plane1) {
+RadianceCache loadRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane) {
     if (!radianceCacheAddressStructurallyValid(a)) return emptyCache();
-    return unpackRadianceCache(
-        rcLoadVec4(rcPayloadAddress(a.slot, plane0, a.localIndex)),
-        rcLoadVec4(rcPayloadAddress(a.slot, plane1, a.localIndex)));
+    uint base = rcPayloadAddress(a.slot, plane, a.localIndex);
+    return unpackRadianceCache(rcLoadVec4(base), rcLoadVec4(base + RC_PLANE_WORDS),
+        rcLoadVec4(base + 2u * RC_PLANE_WORDS), rcLoadVec4(base + 3u * RC_PLANE_WORDS));
 }
-void storeRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane0, uint plane1, RadianceCache rc) {
+void storeRadianceCachePlanesResolved(RadianceCacheAddress a, uint plane, RadianceCache rc) {
     if (!radianceCacheAddressStructurallyValid(a)) return;
     PackedRadianceCache p = packRadianceCache(rc);
-    rcStoreVec4(rcPayloadAddress(a.slot, plane0, a.localIndex), p.word0);
-    rcStoreVec4(rcPayloadAddress(a.slot, plane1, a.localIndex), p.word1);
+    uint base = rcPayloadAddress(a.slot, plane, a.localIndex);
+    rcStoreVec4(base, p.word0);
+    rcStoreVec4(base + RC_PLANE_WORDS, p.word1);
+    rcStoreVec4(base + 2u * RC_PLANE_WORDS, p.word2);
+    rcStoreVec4(base + 3u * RC_PLANE_WORDS, p.word3);
 }
-RadianceCache loadRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1) {
+RadianceCache loadRadianceCachePlanes(RadianceCacheAddress a, uint plane) {
     if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return emptyCache();
-    return loadRadianceCachePlanesResolved(a, plane0, plane1);
-}
-void storeRadianceCachePlanes(RadianceCacheAddress a, uint plane0, uint plane1, RadianceCache rc) {
-    if (!radianceCacheStorageAvailable() || !validateRadianceCacheAddress(a)) return;
-    storeRadianceCachePlanesResolved(a, plane0, plane1, rc);
+    return loadRadianceCachePlanesResolved(a, plane);
 }
 RadianceCacheAddress radianceCacheAddressForVoxel(uvec3 voxelCoord, vec3 cameraPosition) {
     if (any(greaterThanEqual(voxelCoord, uvec3(RADIANCE_CACHE_W, RADIANCE_CACHE_H, RADIANCE_CACHE_D))))
@@ -90,7 +89,7 @@ RadianceCacheAddress radianceCacheAddressForPoolVoxel(
 }
 RadianceCache loadRadianceCacheHist(uvec3 voxelCoord, vec3 cameraPosition) {
     return loadRadianceCachePlanes(radianceCacheAddressForVoxel(voxelCoord, cameraPosition),
-        RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+        RC_FILTERED);
 }
 RadianceCache sampleRadianceCacheHist(vec3 voxelCoord, vec3 cameraPosition) {
     ivec3 nearest = ivec3(floor(voxelCoord + 0.5));

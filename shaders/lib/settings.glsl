@@ -19,8 +19,9 @@
 // ===========================================================================
 
 // -- Ray Tracing --
+#define RT_DH 1 // Trace Distant Horizons terrain up to the DH far plane. [0 1]
 #define RAY_BOUNCES 5 // Max ray bounces before termination. Higher = better image quality, lower FPS. [2 3 4 5 6 7]
-#define TERRAIN_LIGHT_BVH // Importance sample emissive terrain for primary diffuse and eligible reflected hits (requires Vulkanite LightBVH).
+#define TERRAIN_LIGHT_BVH // Importance sample emissive terrain on the first surface and during probe updates (requires Vulkanite LightBVH).
 #define TERRAIN_DI_RIS_CANDIDATES 4 // Primary diffuse and reflection proposals per shadow ray. 0 disables only primary terrain NEE. [0 1 2 3 4 6 8]
 #define TERRAIN_DI_RIS_STRENGTH 1.0 // Strength of the reprojected denoised lobe when scoring terrain-light proposals. [0.0 0.1 0.25 0.5 0.75 1.0]
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
@@ -29,7 +30,7 @@
 #define ATMOSPHERE_LUT // Physically based Overworld atmosphere and aerial perspective.
 #define VOLUMETRIC_FOG // Half-resolution solar single scattering in Overworld air.
 #define VOLUMETRIC_FOG_EXTINCTION 0.0025 // Clear-weather fog extinction per block at or below sea level. [0.0005 0.001 0.0015 0.0025 0.004 0.006 0.009]
-#define VOLUMETRIC_FOG_DISTANCE 128.0 // Radius of the camera's fog volume in blocks. [48.0 64.0 96.0 128.0 192.0 256.0]
+#define VOLUMETRIC_FOG_DISTANCE 128.0 // Fog radius across the sun axis and away from the sun, in blocks. [48.0 64.0 96.0 128.0 192.0 256.0]
 #define END_SKYBOX 1 // End skybox rendering. 1 = custom rune-ring skybox with FBM nebula background (higher GPU cost). 0 = fall back to atmospheric scattering + NEE (faster). [0 1]
 
 // -- Material --
@@ -50,13 +51,15 @@
 #define BINARY_SEARCH_STEPS 6 // POM binary refinement iterations after linear search. Higher = more precise surface intersection. [0 2 4 6 8 12]
 
 // -- Sparse Radiance Cache --
-#define RADIANCE_CACHE_SCREEN_L1 1 // Reuse previous diffuse surface moments at the first secondary hit of diffuse and reflection paths in EON mode. [0 1]
-#define RADIANCE_CACHE_TERRAIN_NEE 1 // Explicit block-light sampling at L2 termination and probe hits. 0 keeps emissive hits in the probes instead. [0 1]
+#define RADIANCE_CACHE_SCREEN_L1 1 // Reuse previous diffuse (EON) and rough reflection moments at the first secondary hit. [0 1]
+#define RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD 0.50 // Minimum local GGX alpha for screen-space reflection reuse. 0 disables only specular L1. [0.0 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.0]
+#define RADIANCE_CACHE_PROBE_NEE 1 // Pair uniform probe rays with one LightBVH sample at the probe origin. [0 1]
 #define RADIANCE_CACHE_MAX_ALLOCATIONS_PER_FRAME 128 // Maximum new physical bricks admitted per frame. Lower values reduce allocation spikes but fill the cache more slowly. [32 64 128 256 512]
 #define RADIANCE_CACHE_RESIDENT_HYSTERESIS_BUCKETS 2 // Distance-bucket advantage for resident bricks. Higher values reduce camera-motion churn but retain old bricks longer. [0 1 2 3 4 6 8]
 #define RADIANCE_CACHE_MARK_TILE_SIZE 8 // One screen sample per NxN tile submits geometry requests. Lower values improve coverage but increase request atomics. [4 8 16]
+#define RADIANCE_CACHE_FIRST_REFLECTION_THRESHOLD 0.25 // Skip L2 at the first reflected hit below this primary GGX alpha when another bounce is available. [0.0 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.0]
 #define RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD 0.35 // PSR-style cascaded roughness required before a secondary specular lobe may terminate into the cache. Lower values are faster; higher values preserve sharper reflections. [0.15 0.2 0.25 0.3 0.35 0.4 0.5 0.6 0.8]
-#define RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE 3 // First path bounce at which a diffuse lobe may terminate into the world-space L2 cache. Higher values reduce voxel artifacts but trace more rays. [2 3 4 5 6]
+#define RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE 2 // First path bounce at which a diffuse lobe may terminate into the world-space L2 cache. Higher values reduce voxel artifacts but trace more rays. [2 3 4 5 6]
 #define VOXEL_SIZE 1.0 // Radiance-cache voxel size in world units. Lower values increase spatial precision at the cost of memory and fill rate. [0.5 0.75 1.0 1.5 2.0]
 #define RADIANCE_CACHE_FILTER_MAX_HIST 16.0 // Steady-state Kish effective sample count (N_eff) for cache temporal EMA. Higher values reduce variance; lower values react faster and ghost less. [1.0 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
 #define RADIANCE_CACHE_UPDATE_PERIOD 4 // Existing cache voxels update once per N frames; newly allocated bricks are fully initialized immediately. [1 2 4 8 16]
@@ -88,7 +91,7 @@
 #define DEBUG_RT_FORCE_GEOMETRY_NORMAL 0 // Use face-forward geometry normals for all RT material evaluations and bypass RT POM. Raster G-buffer materials are unchanged. [0 1]
 #endif
 #ifndef DEBUG_VIEW
-#define DEBUG_VIEW 0 // Categorized debug output mode. IDs are declared in /lib/debug/view_ids.glsl. [0 1 2 3 4 5 6 7 10 11 12 13 20 21 22 23 24 25 26 27 28 30 31 32 33 34 35 36 37 38 39 40 41 42 43 50 51 52 54 55 60 61 62 70 71]
+#define DEBUG_VIEW 0 // Categorized debug output mode. IDs are declared in /lib/debug/view_ids.glsl. [0 1 2 3 4 5 6 7 10 11 12 13 20 21 22 23 24 25 26 27 28 30 31 32 33 34 35 36 37 38 39 40 41 42 43 50 51 52 53 54 55 60 61 62 70 71]
 #endif
 
 /*

@@ -102,8 +102,12 @@ def audit_sources() -> None:
     assert "primaryGuideMixturePdf(guide, pdfNDF, wi)" in bounces
     assert "pdfNDF, qLiResponse" in bounces
     assert "qLiResponse * (pdfNDF / sampledStrategyPdf)" in bounces
-    assert "primaryGuideMixturePdf(guide, pdfNDF, sunWi)" in trace
-    assert "pdfNDF * misWeight" in trace
+    di = read("shaders/lib/rt/raytrace/primary_di.glsl")
+    assert "primaryGuideMixturePdf(specGuide, pdfNDF, wi)" in di
+    assert "pdfNDF * misWeight" in di
+    assert "computeSpecularMaxEntGuide(xy" in di
+    assert "uvec4(packSpecularMaxEnt(specLight), words.w)" in di
+    assert "depth == 1 && lastTerrainNee" in trace
     assert "(f/p)*Li" in output and "(q/p)*Li" in output
     assert "reflectionFirstBsdfWeight" not in trace
     assert "fb.motionValid, rtViewProjection, currentCamera.viewProjection" in primary

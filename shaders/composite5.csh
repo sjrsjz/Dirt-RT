@@ -14,75 +14,71 @@ layout(rgba32ui) uniform uimage2D solarFogHalf;
 layout(rgba32ui) uniform uimage2D solarFogHalfB;
 uniform vec2 resolution;
 
-const float FOG_TAA_MAX_BLEND = 0.88;
+const float FOG_HISTORY_LIMIT = 12.0;
 
 uvec4 fetchFogHistoryTexel(bool readB, ivec2 coord) {
     return readB ? imageLoad(solarFogHalfB, coord)
                  : imageLoad(solarFogHalf, coord);
 }
 
-float evaluateFogHistoryTapWeight(float spatialWeight, float histSurfaceDist,
-        float histShaftToSurface, float expectedSurfaceDist, float curShaftToSurface) {
-    // Reject history pixels that missed any lit shaft surface.
-    if (histShaftToSurface < 0.0) return 0.0;
-
-    // Reject across primary geometry discontinuities (camera-motion compensated).
-    float distError = abs(histSurfaceDist - expectedSurfaceDist);
-    float distTol = max(1.5, 0.12 * expectedSurfaceDist);
-    float distWeight = max(1.0 - distError / distTol, 0.0);
-
-    // Reject across shaft-surface to geometry-surface distance jumps
-    // (translation-invariant along the ray; catches overlapping shaft edges and occluders).
-    float gapError = abs(histShaftToSurface - curShaftToSurface);
-    float gapTol = max(1.5, 0.12 * min(curShaftToSurface, histShaftToSurface));
-    float gapWeight = max(1.0 - gapError / gapTol, 0.0);
-
-    return spatialWeight * (distWeight * distWeight) * (gapWeight * gapWeight);
-}
-
-bool reprojectFogHistory(bool readB, ivec2 halfSize, vec3 direction,
-        float reprojDepth, float surfaceDistance, float shaftToSurface,
-        out vec3 historyIncident, out float blendWeight) {
-    historyIncident = vec3(0.0);
-    blendWeight = 0.0;
-
+// Return the temporal mean and its effective frame count. Confidence scales
+// the history blend itself so a long history cannot override a poor match.
+vec4 accumulateFogHistory(bool readB, ivec2 halfSize, vec3 direction,
+        float reprojDepth, float surfaceDistance, float shaftToSurface, vec3 current) {
+    vec4 fresh = vec4(current, 1.0);
     vec3 camDelta = camPos - prevRaytracingCamPos;
     vec3 prevRelativePos = direction * reprojDepth + camDelta;
     vec4 prevClip = rtPrevViewProjection * vec4(prevRelativePos, 1.0);
-    if (prevClip.w <= 1e-6 || any(isnan(prevClip)) || any(isinf(prevClip))) return false;
+    if (prevClip.w <= 1e-6 || any(isnan(prevClip)) || any(isinf(prevClip))) return fresh;
 
     vec2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
-    if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)))) return false;
-
-    // Match composite5's half-res pixel center (2 * halfPixel + 1 + 0.5 in full-res coords).
-    vec2 prevHalfPos = (prevUV * vec2(resolution_global) - 1.5) * 0.5;
+    if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)))) return fresh;
+    vec2 resolutionF = vec2(resolution_global);
+    vec2 prevHalfPos = (prevUV * resolutionF - 1.5) * 0.5;
     ivec2 base = ivec2(floor(prevHalfPos));
     vec2 f = fract(prevHalfPos);
-    ivec2 last = halfSize - 1;
 
-    vec3 incA, incB, incC, incD;
-    float surfA, surfB, surfC, surfD;
-    float gapA, gapB, gapC, gapD;
-    unpackSolarFogHalf(fetchFogHistoryTexel(readB, clamp(base, ivec2(0), last)), incA, surfA, gapA);
-    unpackSolarFogHalf(fetchFogHistoryTexel(readB, clamp(base + ivec2(1, 0), ivec2(0), last)), incB, surfB, gapB);
-    unpackSolarFogHalf(fetchFogHistoryTexel(readB, clamp(base + ivec2(0, 1), ivec2(0), last)), incC, surfC, gapC);
-    unpackSolarFogHalf(fetchFogHistoryTexel(readB, clamp(base + ivec2(1, 1), ivec2(0), last)), incD, surfD, gapD);
+    vec3 prevEndpoint = direction * surfaceDistance + camDelta;
+    float prevDistance = length(prevEndpoint);
+    float expectedSurface = fogViewLength(prevEndpoint / max(prevDistance, 1e-6), prevDistance);
+    float prevShaftDist = length(prevRelativePos);
+    float sigmaPos = max(0.35, 0.015 * prevShaftDist);
+    float sigmaSurface = max(0.5, 0.05 * expectedSurface);
+    const float sigmaView = 0.10; // chord length, approximately 5.7 degrees
 
-    float expectedSurfaceDist = min(length(direction * surfaceDistance + camDelta), VOLUMETRIC_FOG_DISTANCE);
+    // Bilinear reconstruction already restricts lateral position to one
+    // half-res texel. Compare radial position along the reprojected ray,
+    // so subpixel jitter does not masquerade as shaft or camera motion.
+    vec3 viewError = (prevRelativePos / prevShaftDist - direction) / sigmaView;
+    float viewError2 = dot(viewError, viewError);
+    vec4 history = vec4(0.0);
+    float confidence = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        vec2 spatial = mix(1.0 - f, f, vec2(offset));
+        ivec2 coord = clamp(base + offset, ivec2(0), halfSize - 1);
+        uvec4 encoded = fetchFogHistoryTexel(readB, coord);
+        vec2 depths = uintBitsToFloat(encoded.zw);
+        vec4 sampleValue = fogIncidentHistory(encoded);
+        if (depths.y < 0.0 || depths.y > depths.x || sampleValue.a < 1.0
+                || any(isnan(depths)) || any(isinf(depths))
+                || any(isnan(sampleValue)) || any(isinf(sampleValue))) continue;
 
-    float wA = evaluateFogHistoryTapWeight((1.0 - f.x) * (1.0 - f.y), surfA, gapA, expectedSurfaceDist, shaftToSurface);
-    float wB = evaluateFogHistoryTapWeight(f.x * (1.0 - f.y),         surfB, gapB, expectedSurfaceDist, shaftToSurface);
-    float wC = evaluateFogHistoryTapWeight((1.0 - f.x) * f.y,         surfC, gapC, expectedSurfaceDist, shaftToSurface);
-    float wD = evaluateFogHistoryTapWeight(f.x * f.y,                 surfD, gapD, expectedSurfaceDist, shaftToSurface);
-
-    float total = wA + wB + wC + wD;
-    if (total <= 1e-4) return false;
-
-    historyIncident = (incA * wA + incB * wB + incC * wC + incD * wD) / total;
-    if (any(isnan(historyIncident)) || any(isinf(historyIncident))) return false;
-
-    blendWeight = FOG_TAA_MAX_BLEND * clamp(total, 0.0, 1.0);
-    return true;
+        float posError = (depths.x - depths.y - prevShaftDist) / sigmaPos;
+        float surfaceError = (depths.x - expectedSurface) / sigmaSurface;
+        float sigmaGap = max(0.75, 0.08 * min(depths.y, shaftToSurface));
+        float gapError = (depths.y - shaftToSurface) / sigmaGap;
+        float error2 = posError * posError + viewError2
+            + surfaceError * surfaceError + gapError * gapError;
+        float weight = spatial.x * spatial.y * exp(-0.5 * error2);
+        history += sampleValue * weight;
+        confidence += weight;
+    }
+    if (!(confidence > 1e-6)) return fresh;
+    history /= confidence;
+    float n = min(history.a, FOG_HISTORY_LIMIT - 1.0);
+    float blend = clamp(confidence, 0.0, 1.0) * n / (n + 1.0);
+    return vec4(mix(current, history.rgb, blend), 1.0 / (1.0 - blend));
 }
 #endif
 
@@ -98,8 +94,8 @@ void main() {
     if (!ready || !fogSunAvailable() || any(greaterThanEqual(halfPixel, halfSize))) return;
 
     uvec2 pixel = min(uvec2(halfPixel) * 2u + 1u, resolution_global - 1u);
-    float distance = fogViewLength(readPrimaryDistance(pixel));
     vec3 direction = reconstructPrimaryRay(pixel);
+    float distance = fogViewLength(direction, readPrimaryDistance(pixel));
 
     // Spatio-temporal blue noise phase (golden-ratio temporal offset).
     float baseBlue = screenBlueNoise(uvec2(halfPixel), 0u).r;
@@ -112,16 +108,13 @@ void main() {
 
     bool writeA = (uint(frame_id) & 1u) == 0u;
     bool historyValid = all(equal(solarFogPrevFrame, uvec2(uint(frame_id - 1), SOLAR_FOG_READY)));
+    vec4 temporal = vec4(incident, hasShaft ? 1.0 : 0.0);
     if (hasShaft && historyValid) {
-        vec3 historyIncident;
-        float blendWeight;
-        if (reprojectFogHistory(writeA, halfSize, direction, reprojDepth, distance,
-                shaftToSurface, historyIncident, blendWeight)) {
-            incident = mix(incident, historyIncident, blendWeight);
-        }
+        temporal = accumulateFogHistory(writeA, halfSize, direction, reprojDepth,
+            distance, shaftToSurface, incident);
     }
 
-    uvec4 outValue = packSolarFogHalf(incident, distance, shaftToSurface);
+    uvec4 outValue = packSolarFogHalf(temporal.rgb, temporal.a, distance, shaftToSurface);
     if (writeA)
         imageStore(solarFogHalf, halfPixel, outValue);
     else

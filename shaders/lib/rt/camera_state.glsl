@@ -10,7 +10,15 @@ layout(std430, binding = 0) uniform CameraInfo {
     uint frameId;
     uint flags;
     uint world_type;
+    float dhFarPlane; // Vulkanite byte 140, zero when DH rendering is inactive.
 } cam;
+
+float rtTraceDistance() {
+    #if defined(VULKANITE_DH) && RT_DH
+    if (cam.dhFarPlane > 0.0) return cam.dhFarPlane;
+    #endif
+    return RT_MAX_TRACE_DISTANCE;
+}
 
 struct RtCameraMatrices {
     mat4 modelView;
@@ -41,7 +49,7 @@ RtCameraMatrices buildRtCameraMatrices(vec2 launchResolution) {
     vec3 clipY = cross(halfRight, center) * invArea;
     vec3 clipW = -normal;
     float zNear = dot(clipW, center);
-    float zFar = RT_MAX_TRACE_DISTANCE;
+    float zFar = rtTraceDistance();
     float depthScale = (zFar + zNear) / (zFar - zNear);
     float depthOffset = -(2.0 * zFar * zNear) / (zFar - zNear);
 

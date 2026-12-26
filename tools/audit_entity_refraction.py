@@ -77,13 +77,13 @@ def geometry_tests():
     new_distance_error = float(np.linalg.norm(rays[0] * 9 - endpoint))
     tolerance = max(.12, 6 * max(9 / 1080, .025))
     assert old_distance_error > tolerance and new_distance_error <= tolerance
-    # Invert the native integer RT grid for asymmetric / jittered projections.
+    # Project pixel centers and return to the bilinear texel grid.
     resolution = np.array([1920., 1080.])
     pixels = rng.integers([0, 0], [1920, 1080], size=(10000, 2))
     scale = np.array([1.2, 1.8])
     shift = np.array([.031, -.017])
-    slope = (2*pixels/resolution - 1 + shift) / scale
-    projected = ((slope * scale - shift) * .5 + .5) * resolution
+    slope = (2*(pixels + .5)/resolution - 1 + shift) / scale
+    projected = ((slope * scale - shift) * .5 + .5) * resolution - .5
     error = float(np.max(np.abs(projected - pixels)))
     assert error < 1e-10
     # Per-tap validation discards an occluder and never wraps border addresses.
@@ -131,7 +131,7 @@ def source_contracts():
     assert 'rtEntitySafeLod(baseTextureSize, atlas)' in read('lib/rt/mipmap.glsl')
     psr = read('post/composite_lighting.glsl')
     resolve = read('post/resolve_refraction.glsl')
-    assert 'uv * vec2(resolution_global);' in resolve
+    assert 'uv * vec2(resolution_global) - 0.5;' in resolve
     assert 'readDiffuseFiltered(uvec2(tap))' in resolve
     assert 'MaxEntEncoding incident = currentDiffuse;' in resolve
     assert 'projectDiffuseLighting(incident,' in resolve

@@ -255,6 +255,7 @@ void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
         return;
     }
     MomentState history = momentAverage(raw);
+    MomentState filteredHistory = momentAverage(filtered);
     float qIncrease = 0.0;
 #if MOMENT_HISTORY_CAP > 1
     vec2 historySize = vec2(resolution_global);
@@ -265,7 +266,7 @@ void prepareDiffuseDenoisedSurfaceReprojection(uvec2 currentPixel,
 #endif
     diffuseBuffer.data[addr(DIF_N_SWAP, currentPixel)] = momentPack(history);
     writeDiffuseDenoisedReprojectionForFrame(currentPixel, currentFrameId,
-        momentAverage(filtered), raw.mass, qIncrease);
+        filteredHistory, raw.mass, qIncrease);
 }
 
 #endif

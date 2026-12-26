@@ -4,7 +4,13 @@
 #include "/lib/rt/vulkanite/light_bvh.glsl"
 
 bool terrainLightInRange(float distance) {
-    return distance > 0.002 && distance < RT_MAX_TRACE_DISTANCE;
+    // Match the shadow ray's lower bound in the reverse MIS evaluation.
+    #ifdef RADIANCE_CACHE_TRACE
+    const float minDistance = 0.002 + RADIANCE_CACHE_SURFACE_EPSILON;
+    #else
+    const float minDistance = 0.002;
+    #endif
+    return distance > minDistance && distance < rtTraceDistance();
 }
 
 bool terrainLightInHemisphere(vec3 wi, vec3 geometricNormal, vec3 samplingNormal) {
@@ -61,15 +67,25 @@ bool traceTerrainLight(vec3 origin, VltLightSample light, vec3 wi, float distanc
     surfaceRay.barycentrics = packSurfaceTraceCone(coneWidth, rtCurrentConeSpread, false);
     surfaceRay.distance = 0.0;
     const uint shadowFlags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT;
-    traceRayEXT(acc, shadowFlags, 0xFF, 0, 0, 0, origin, 0.0, wi, shadowTMax, 6);
+    #ifdef RADIANCE_CACHE_TRACE
+    float shadowTMin = RADIANCE_CACHE_SURFACE_EPSILON;
+    if (shadowTMax <= shadowTMin) return false;
+    #else
+    const float shadowTMin = 0.0;
+    #endif
+    traceRayEXT(acc, shadowFlags, 0xFF, 0, 0, 0, origin, shadowTMin, wi, shadowTMax, 6);
     if (surfaceRay.distance >= 0.0) return false;
     #endif
 
     #if DEBUG_TERRAIN_DI == 0
     SurfaceRayPayload hit = SurfaceRayPayload(light.barycentrics, distance,
         light.geometry, light.primitive);
-    rtCurrentConeWidth = fma(distance, rtCurrentConeSpread, coneWidth);
     SurfaceGeometry surface = loadSurfaceGeometry(hit);
+    #ifdef RADIANCE_CACHE_TRACE
+    // Match the probe's uniform ray when a jittered point lies in solid geometry.
+    if (dot(surface.normal, wi) > 0.0 && !isTransmissiveBlock(surface.blockID)) return false;
+    #endif
+    rtCurrentConeWidth = fma(distance, rtCurrentConeSpread, coneWidth);
     vec3 emission = evaluateTerrainEmitter(hit, surface, origin, wi);
     rtCurrentConeWidth = coneWidth;
     #else
@@ -81,114 +97,6 @@ bool traceTerrainLight(vec3 origin, VltLightSample light, vec3 wi, float distanc
     radiance = emission * transmittance;
     return any(greaterThan(radiance, vec3(0.0))) && !any(isnan(radiance)) && !any(isinf(radiance));
 }
-
-bool sampleDirectTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
-    out vec3 wi, out vec3 radiance, out float pdf) {
-    VltLightSample light;
-    float distance;
-    if (!sampleTerrainLightCandidate(origin, geometricNormal, samplingNormal, light, wi, distance))
-        return false;
-    pdf = light.pdf;
-    return traceTerrainLight(origin, light, wi, distance, inWater, radiance);
-}
-
-#if !defined(RADIANCE_CACHE_TRACE) && defined(FIRST_LOBE_DIFFUSE) && TERRAIN_DI_RIS_CANDIDATES > 0
-bool sampleGuidedTerrainLight(vec3 origin, vec3 geometricNormal, vec3 samplingNormal, bool inWater,
-    GuideInfo guide, out vec3 wi, out vec3 radiance, out float pdf) {
-#if TERRAIN_DI_RIS_CANDIDATES > 1
-    float strength = clamp(TERRAIN_DI_RIS_STRENGTH * guide.prob, 0.0, 1.0);
-    if (strength > 0.0) {
-        VltLightSample selected;
-        float sum = 0.0, selectedScore = 0.0;
-        for (int i = 0; i < TERRAIN_DI_RIS_CANDIDATES; ++i) {
-            VltLightSample light;
-            vec3 direction;
-            float distance;
-            if (!sampleTerrainLightCandidate(origin, geometricNormal, samplingNormal,
-                    light, direction, distance)) continue;
-            float density = maxent_guiding_pdf(direction, guide.axis, guide.kappa);
-            float score = mix(1.0, clamp(2.0 * PI * density, 0.25, 4.0), strength);
-            sum += score;
-            if (getRandom() * sum < score) {
-                selected = light;
-                selectedScore = score;
-            }
-        }
-        if (selectedScore <= 0.0) return false;
-        vec3 offset = selected.position - origin;
-        float distance = length(offset);
-        wi = offset / distance;
-        if (!traceTerrainLight(origin, selected, wi, distance, inWater, radiance)) return false;
-        // Keep the original LightBVH PDF for both sides of MIS. Invalid
-        // candidates contribute zero and still count toward the draw budget.
-        pdf = selected.pdf;
-        radiance *= sum / (float(TERRAIN_DI_RIS_CANDIDATES) * selectedScore);
-        return true;
-    }
-#endif
-    return sampleDirectTerrainLight(origin, geometricNormal, samplingNormal, inWater, wi, radiance, pdf);
-}
-#elif defined(FIRST_LOBE_REFLECTION) && TERRAIN_DI_RIS_CANDIDATES > 0
-bool sampleGuidedSpecularTerrainLight(vec3 origin, vec3 geometricNormal, vec3 macroNormal,
-    vec3 wo, float roughness, bool inWater, GuideInfo guide,
-    out vec3 wi, out vec3 directIncident) {
-    wi = macroNormal;
-    directIncident = vec3(0.0);
-
-    float NoV = dot(macroNormal, wo);
-    if (NoV <= 1e-5) return false;
-    float rough = max(roughness, 1e-4);
-    float viewDenominator = NoV + GGX_smithRoot(NoV, rough);
-    float strength = clamp(TERRAIN_DI_RIS_STRENGTH * guide.prob, 0.0, 1.0);
-
-    VltLightSample selected;
-    float sum = 0.0;
-    float selectedPdfNDF = 0.0;
-    float selectedGuideFactor = 1.0;
-    float selectedScore = 0.0;
-
-    for (int i = 0; i < TERRAIN_DI_RIS_CANDIDATES; ++i) {
-        VltLightSample light;
-        vec3 direction;
-        float distance;
-        if (!sampleTerrainLightCandidate(origin, geometricNormal, macroNormal,
-                light, direction, distance)) continue;
-        float pdfNDF = evaluateSpecularVndfPdf(wo, direction, macroNormal, rough, viewDenominator);
-        if (!(pdfNDF > 0.0) || isnan(pdfNDF) || isinf(pdfNDF)) continue;
-        float guideFactor = 1.0;
-        if (strength > 0.0) {
-            float density = maxent_guiding_pdf(direction, guide.axis, guide.kappa);
-            guideFactor = mix(1.0, clamp(2.0 * PI * density, 0.25, 4.0), strength);
-        }
-        float score = pdfNDF * guideFactor;
-        sum += score;
-        if (getRandom() * sum < score) {
-            selected = light;
-            selectedPdfNDF = pdfNDF;
-            selectedGuideFactor = guideFactor;
-            selectedScore = score;
-        }
-    }
-    if (!(selectedScore > 0.0)) return false;
-
-    vec3 offset = selected.position - origin;
-    float distance = length(offset);
-    wi = offset / distance;
-    vec3 radiance;
-    if (!traceTerrainLight(origin, selected, wi, distance, inWater, radiance)) return false;
-
-    // Keep the original LightBVH PDF for MIS consistency with depth-1 emitter hits.
-    // Because selectedScore == selectedPdfNDF * selectedGuideFactor, pdfNDF cancels
-    // algebraically against the RIS weight (sum / (M * selectedScore)), preventing
-    // division by tiny out-of-lobe pdfNDF values while staying strictly unbiased.
-    float proposalPdf = primaryGuideMixturePdf(guide, selectedPdfNDF, wi);
-    float misWeight = balanceHeuristic(selected.pdf, proposalPdf);
-    float weight = (misWeight / max(selected.pdf * selectedGuideFactor, 1e-20))
-        * (sum / float(TERRAIN_DI_RIS_CANDIDATES));
-    directIncident = max(vec3(0.0), radiance * weight);
-    return !any(isnan(directIncident)) && !any(isinf(directIncident));
-}
-#endif
 
 float terrainLightHitPdf(vec3 origin, vec3 hit, float distance, vec3 wi,
     vec3 geometricNormal, vec3 samplingNormal, SurfaceRayPayload intersection) {

@@ -10,6 +10,16 @@ hitAttributeEXT vec2 baryCoord;
 layout(binding = 3) uniform sampler2D blockTex;
 
 void main() {
+    #ifdef DIRT_RT_DH
+    if ((uint(gl_InstanceCustomIndexEXT) & VLT_DH_FLAG) != 0u) {
+        VltDhHit dh = vltDhLoad(uint(gl_InstanceCustomIndexEXT), uint(gl_PrimitiveID), baryCoord);
+        vec3 point = gl_WorldRayOriginEXT + gl_HitTEXT * gl_WorldRayDirectionEXT;
+        if (vltDhCovered(point, dh.normal) || dh.color.a < 0.1 || (dh.materialId == VLT_DH_WATER && true)) {
+            ignoreIntersectionEXT;
+        }
+        return;
+    }
+    #endif
     uint instanceIndex = uint(gl_InstanceCustomIndexEXT);
     if ((instanceIndex & ENTITY_INSTANCE_FLAG) != 0u) {
         ignoreIntersectionEXT;

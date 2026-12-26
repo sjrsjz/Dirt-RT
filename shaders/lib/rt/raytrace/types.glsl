@@ -46,6 +46,7 @@ struct PSRResult {
     vec3 endpointDiffuseAlbedo;
     float endpointRoughness;
     vec3 endpointLight;
+    int endpointMedium;
     vec3 transmittance;
     vec3 aerialRadiance;
     bool endpointValid;

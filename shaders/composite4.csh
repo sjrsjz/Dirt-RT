@@ -24,7 +24,10 @@ void main() {
     bool ready = all(equal(fogShadowAtlas.frame, current))
         && all(equal(imageSize(solarFogShadowBounds), FOG_SHADOW_BOUNDS_SIZE));
     if (lane == 0u && all(equal(group, ivec2(0)))) {
-        solarFogPrevFrame = solarFogFrame;
+        // A frame without an atlas writes no half-res history, even if the
+        // atmosphere is ready to composite extinction.
+        bool prevSun = all(equal(solarShadowImageFrame, uvec2(uint(frame_id - 1), FOG_SHADOW_READY)));
+        solarFogPrevFrame = prevSun ? solarFogFrame : uvec2(0u);
         solarShadowImageFrame = ready ? current : uvec2(uint(frame_id), 0u);
         if (ready) {
             solarFogWarpCenter = fogShadowAtlas.warpCenter;

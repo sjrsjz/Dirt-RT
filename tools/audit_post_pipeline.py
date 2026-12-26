@@ -288,24 +288,38 @@ def auxiliary_math(ctx, trees):
 #include "/lib/post_processing/tonemap.glsl"
 layout(std430,binding=7) buffer TestOutput { vec4 values[]; } testOutput;
 layout(std430,binding=8) readonly buffer TestInput { vec4 values[]; } testInput;
+RadianceCache testCache(float value, vec3 direction) {
+    RadianceCache a=emptyCache();
+    a.nEff=1.0;
+    a.updateCount=1u;
+#ifdef DIRT_RT_RC_MOMENTS_GLSL
+    accumulateRcIncident(a.moments,vec3(value),direction);
+#else
+    a.maxent=radiance_to_rgb_maxent(vec3(value),direction);
+#endif
+    return a;
+}
+vec2 testRedMoments(RadianceCache a) {
+#ifdef DIRT_RT_RC_MOMENTS_GLSL
+    return vec2(a.moments.energy.r,a.moments.vx.r);
+#else
+    return a.maxent.maxentR.wx;
+#endif
+}
 void main() {
     if (gl_GlobalInvocationID.z != 0u) return;
     uint i=gl_GlobalInvocationID.x+gl_GlobalInvocationID.y*256u
         +gl_GlobalInvocationID.z*256u*256u;
-    RadianceCache a=emptyCache(); a.W=1.0; a.M=1.0;
-    a.maxent=radiance_to_rgb_maxent(vec3(1),vec3(1,0,0));
-    RadianceCache b=a;
-    b.maxent=radiance_to_rgb_maxent(vec3(3),vec3(-1,0,0));
-    RadianceCache r=resampleTemporalRadiance(a,b,ivec3(i,-int(i),17),i);
-    RadianceCache first=resampleTemporalRadiance(a,emptyCache(),ivec3(i),i);
-    RadianceCache black=a; black.maxent=radiance_to_rgb_maxent(vec3(0),vec3(0));
-    RadianceCache dark=resampleTemporalRadiance(black,black,ivec3(i),i);
-    RadianceCache fading=resampleTemporalRadiance(black,a,ivec3(i),i);
-    testOutput.values[3u*i]=vec4(r.maxent.maxentR.w*r.W,
-        r.maxent.maxentR.x,first.maxent.maxentR.w*first.W,
-        radianceCacheRisRandom(ivec3(i,-int(i),17),i));
-    testOutput.values[3u*i+1u]=vec4(dark.M,dark.W,
-        fading.maxent.maxentR.w*fading.W,r.M);
+    RadianceCache a=testCache(1.0,vec3(1,0,0));
+    RadianceCache b=testCache(3.0,vec3(-1,0,0));
+    RadianceCache r=smoothTemporalRadiance(a,b);
+    RadianceCache first=smoothTemporalRadiance(a,emptyCache());
+    RadianceCache black=testCache(0.0,vec3(0,1,0));
+    RadianceCache dark=smoothTemporalRadiance(black,black);
+    RadianceCache fading=smoothTemporalRadiance(black,a);
+    testOutput.values[3u*i]=vec4(testRedMoments(r),testRedMoments(first).x,r.updateCount);
+    testOutput.values[3u*i+1u]=vec4(dark.nEff,testRedMoments(dark).x,
+        testRedMoments(fading).x,r.nEff);
     testOutput.values[3u*i+2u]=vec4(TonyMcMapface_Tiny(
         apply_shadow_toe(testInput.values[i].rgb,EXPOSURE_CURVE_K)),1);
 }
@@ -323,17 +337,13 @@ void main() {
         outputs.append(np.frombuffer(dst.read(),dtype='f4').reshape(count,3,4).copy())
         shader.release();dst.release()
     a,b=outputs
-    assert np.max(np.abs(b[:,0,0]-2)) < 1e-6
-    assert np.all(b[:,0,2] == 1)
-    assert np.all((b[:,0,3]>=0)&(b[:,0,3]<1))
-    assert np.all(b[:,1] == [2,1,0.5,2])
-    selection=float(np.mean(b[:,0,1]<0))
-    assert abs(selection-0.75)<0.007
+    assert np.all(b[:,0] == [2,-1,1,2])
+    assert np.all(b[:,1] == [2,0,0.5,2])
+    np.testing.assert_array_equal(a[:,:2], b[:,:2])
     tone_error=float(np.max(np.abs(a[:,2]-b[:,2])))
     assert tone_error<3e-6
     src.release()
-    row={'cases':count,'RIS_history_selection_frequency':selection,
-         'RIS_expected_frequency':0.75,'first_black_and_normalization':'passed',
+    row={'cases':count,'cache_ema_first_black_and_normalization':'passed',
          'tonemap_max_absolute_error':tone_error}
     print(json.dumps(row),flush=True)
     return row

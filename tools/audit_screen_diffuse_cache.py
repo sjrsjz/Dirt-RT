@@ -45,7 +45,7 @@ void main() {
 
     if (p.y != 0u || p.x >= queryCount) return;
     vec4 test = query[p.x];
-    vec2 ndc = test.xy / vec2(resolution_global) * 2.0 - 1.0;
+    vec2 ndc = (test.xy + 0.5) / vec2(resolution_global) * 2.0 - 1.0;
     vec3 ray = reconstructPrimaryRayNdc(ndc);
     vec3 position = ray * (test.z / -dot(normal, ray));
     MaxEntEncoding incident;
@@ -84,7 +84,7 @@ def run(ctx, folder):
         ('stale frame stamp', (5, 5, 2, 6), False, 0.0),
         ('occluder depth', (5, 5, 3, 4), False, 0.0),
         ('screen edge', (31.75, 8, 2, 4), False, 0.0),
-        ('outside the frame', (-0.25, 8, 2, 4), False, 0.0),
+        ('outside the frame', (-0.75, 8, 2, 4), False, 0.0),
         ('behind the camera', (5, 5, -2, 4), False, 0.0),
     ]
     queries = ctx.buffer(np.array([test[1] for test in tests], dtype='f4').tobytes())

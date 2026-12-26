@@ -30,9 +30,19 @@ bool fogSunAvailable() {
     return all(equal(solarShadowImageFrame, uvec2(uint(frame_id), FOG_SHADOW_READY)));
 }
 
-float fogViewLength(float primaryDistance) {
-    return primaryDistance < 0.0 ? VOLUMETRIC_FOG_DISTANCE
-        : min(primaryDistance, VOLUMETRIC_FOG_DISTANCE);
+// The RTWSM footprint grows with distance * sin(theta), not distance.
+// Extend only sunward rays. The atlas has less depth behind the camera.
+float fogViewLimit(vec3 direction) {
+    float mu = max(dot(direction, atmosphereLuts.sunDirection), 0.0);
+    const float minSin = VOLUMETRIC_FOG_DISTANCE / FOG_SUNWARD_LIMIT;
+    return VOLUMETRIC_FOG_DISTANCE * inversesqrt(max(1.0 - mu * mu, minSin * minSin));
+}
+
+float fogViewLength(vec3 direction, float primaryDistance) {
+    if (primaryDistance >= 0.0 && primaryDistance <= VOLUMETRIC_FOG_DISTANCE)
+        return primaryDistance;
+    float limit = fogViewLimit(direction);
+    return primaryDistance < 0.0 ? limit : min(primaryDistance, limit);
 }
 
 bool prepareFogSunRay(vec3 direction, float distance, out FogSunRay ray) {
@@ -353,23 +363,18 @@ vec3 fogBlueNoiseMarch(FogSunRay ray, vec2 litSpan, int steps, float phase) {
     return light / ray.viewWeight;
 }
 
-uvec4 packSolarFogHalf(vec3 incident, float surfaceDistance, float shaftToSurface) {
+uvec4 packSolarFogHalf(vec3 incident, float historyLength, float surfaceDistance, float shaftToSurface) {
     vec3 safeIncident = max(incident, vec3(0.0));
     return uvec4(
         packHalf2x16(safeIncident.rg),
-        packHalf2x16(vec2(safeIncident.b, 0.0)),
+        packHalf2x16(vec2(safeIncident.b, historyLength)),
         floatBitsToUint(surfaceDistance),
         floatBitsToUint(shaftToSurface)
     );
 }
 
-void unpackSolarFogHalf(uvec4 encoded, out vec3 incident,
-        out float surfaceDistance, out float shaftToSurface) {
-    vec2 rg = unpackHalf2x16(encoded.x);
-    vec2 b0 = unpackHalf2x16(encoded.y);
-    incident = vec3(rg, b0.x);
-    surfaceDistance = uintBitsToFloat(encoded.z);
-    shaftToSurface = uintBitsToFloat(encoded.w);
+vec4 fogIncidentHistory(uvec4 encoded) {
+    return vec4(unpackHalf2x16(encoded.x), unpackHalf2x16(encoded.y));
 }
 
 // Return incident sunlight averaged by the full camera path's scattering weight,

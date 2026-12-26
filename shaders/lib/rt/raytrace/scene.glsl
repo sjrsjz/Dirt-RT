@@ -19,7 +19,7 @@ SurfaceRayPayload traceSurfaceRay(vec3 origin, vec3 direction,
 }
 
 SurfaceRayPayload traceSurfaceRay(vec3 origin, vec3 direction) {
-    return traceSurfaceRay(origin, direction, 0.0, RT_MAX_TRACE_DISTANCE, false);
+    return traceSurfaceRay(origin, direction, 0.0, rtTraceDistance(), false);
 }
 
 vec4 getPrimarySurfaceMotion(SurfaceRayPayload hit) {
@@ -74,6 +74,25 @@ struct SurfaceGeometry {
 };
 
 SurfaceGeometry loadSurfaceGeometry(SurfaceRayPayload hit) {
+    #ifdef DIRT_RT_DH
+    if ((hit.geometry & VLT_DH_FLAG) != 0u) {
+        VltDhHit dh = vltDhLoad(hit.geometry, hit.primitive, hit.barycentrics);
+        SurfaceGeometry surface;
+        surface.normal = dh.normal;
+        vec3 axis = abs(dh.normal.y) < 0.99 ? vec3(0,1,0) : vec3(1,0,0);
+        surface.tangent = normalize(cross(axis, dh.normal));
+        surface.bitangentSign = 1.0;
+        surface.tint = dh.color.rgb;
+        surface.skylight = dh.light.x;
+        surface.blockID = dh.materialId == VLT_DH_WATER ? BLOCK_WATER : 0;
+        surface.entityTexture = -1;
+        // Preserve DH's independent material/tile identity for temporal material hashing.
+        surface.atlas = vec4(-1.0, float(dh.materialId), float(dh.tile & 255u), float(dh.tile >> 8u));
+        surface.uv = vec2(0);
+        surface.deltaUV = mat2(0);
+        return surface;
+    }
+    #endif
     uint slot = rtGeometrySlot(hit.geometry);
     uint quadIndex = hit.primitive >> 1u;
     uint firstCorner = 1u + (hit.primitive & 1u);
@@ -124,6 +143,19 @@ Material evaluateMaterial(SurfaceRayPayload hit, SurfaceGeometry surface,
     // Interpolated tangents can lose orthogonality to the geometric normal.
     vec3 tangent = normalize(surface.tangent - normal * dot(normal, surface.tangent));
     mat3 tbn = mat3(tangent, cross(tangent, normal) * surface.bitangentSign, normal);
+    #ifdef DIRT_RT_DH
+    if ((hit.geometry & VLT_DH_FLAG) != 0u) {
+        uint id = uint(surface.atlas.y);
+        vec4 base = vec4(pow(surface.tint, vec3(2.2)), 1.0);
+        // EDhApiBlockMaterial is independent of block.properties and LabPBR atlas indices.
+        vec4 spec = id == 4u ? vec4(0.45, 1.0, 0, 1) : vec4(0, 0.04, 0, 1);
+        if (id == 6u || id == 15u) spec.a = 254.0 / 255.0;
+        Material m = getMaterial(base, vec4(0.5, 0.5, 1.0, 1.0), spec, tbn,
+            wetStrength_global, wetness_global, surface.skylight, normal);
+        m.macroNormal = faceforward(normal, normal, direction);
+        return m;
+    }
+    #endif
     RtTextureFootprint footprint = surfaceTextureFootprint(hit, surface, rayOrigin, direction,
         tangent, bounce);
     #if defined(RADIANCE_CACHE_TRACE)

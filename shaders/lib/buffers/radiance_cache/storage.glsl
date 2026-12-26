@@ -70,15 +70,15 @@
 #define RC_MISSING_BUCKET_OFFSET (RC_DISTANCE_BUCKET_OFFSET + uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT))
 #define RC_VOXELS_PER_BRICK 64u
 #define RC_VEC4_WORDS 4u
-#define RC_PLANES_PER_VOXEL 4u
+#define RC_PLANES_PER_RECORD 4u
+#define RC_PLANES_PER_VOXEL (2u * RC_PLANES_PER_RECORD)
 #define RC_PLANE_WORDS (RC_VOXELS_PER_BRICK * RC_VEC4_WORDS)
 #define RC_POOL_SLOT_WORDS (RC_PLANES_PER_VOXEL * RC_PLANE_WORDS)
 #define RC_POOL_DATA_OFFSET (RC_MISSING_BUCKET_OFFSET + uint(RADIANCE_CACHE_DISTANCE_BUCKET_COUNT))
 #define RC_TOTAL_WORDS (RC_POOL_DATA_OFFSET + uint(RADIANCE_CACHE_POOL_CAPACITY) * RC_POOL_SLOT_WORDS)
 
-// P9 drops the unused RIS history planes (6 -> 4 planes per voxel) and stores
-// Kish N_eff + per-voxel R2 update counter.
-#define RC_MAGIC 0x52435039u
+// Reject all pre-9DOF mappings before reading the larger payloads.
+#define RC_MAGIC 0x52433942u
 #define RC_INVALID_TOKEN 0xffffffffu
 #define RC_TOMBSTONE_TOKEN 0xfffffffeu
 #define RC_LOCKED_TOKEN 0xfffffffdu
@@ -94,16 +94,18 @@
 #define RC_META_LRU_NEXT 6u
 #define RC_META_BIRTH_FRAME 7u
 #define RC_META_PIN_FRAME 8u
-#define RC_PLANE_CURRENT_0 0u
-#define RC_PLANE_CURRENT_1 1u
-#define RC_PLANE_FILTERED_0 2u
-#define RC_PLANE_FILTERED_1 3u
+#define RC_CURRENT 0u
+#define RC_FILTERED RC_PLANES_PER_RECORD
 
-struct RGBMaxEntEncoding { vec4 maxentR; vec4 maxentG; vec4 maxentB; };
-// Each voxel stores its RGB MaxEnt spherical moments, exact Kish effective
-// sample count (nEff), and a monotonic update counter for R2 sphere sampling.
-struct RadianceCache { RGBMaxEntEncoding maxent; float nEff; uint updateCount; };
-struct PackedRadianceCache { uvec4 word0; uvec4 word1; };
+#include "/lib/buffers/radiance_cache/moments.glsl"
+
+struct RadianceCache {
+    RcMoments moments;
+    vec3 sunTransmittance;
+    float nEff;
+    uint updateCount;
+};
+struct PackedRadianceCache { uvec4 word0, word1, word2, word3; };
 struct RadianceCacheAddress { uint token; uint slot; uint localIndex; };
 
 RadianceCacheAddress invalidRadianceCacheAddress() {
@@ -126,58 +128,50 @@ void rcStoreVec4(uint a, uvec4 v) {
     rcStore(a, v.x); rcStore(a + 1u, v.y); rcStore(a + 2u, v.z); rcStore(a + 3u, v.w);
 }
 
-RGBMaxEntEncoding radiance_to_rgb_maxent(vec3 radiance, vec3 direction) {
-    RGBMaxEntEncoding e;
-    e.maxentR = vec4(direction * radiance.r, radiance.r);
-    e.maxentG = vec4(direction * radiance.g, radiance.g);
-    e.maxentB = vec4(direction * radiance.b, radiance.b);
-    return e;
-}
-vec3 project_rgb_maxent_irradiance(RGBMaxEntEncoding e, vec3 n) {
-    return vec3(maxent_irradiance(e.maxentR, n), maxent_irradiance(e.maxentG, n), maxent_irradiance(e.maxentB, n));
-}
-vec3 radianceCacheDiffuseIncident(RadianceCache cache, vec3 n) {
-    // Cache rays estimate a uniform-sphere average. Multiplying the cosine
-    // projection by four converts it to E/pi, ready for a diffuse albedo.
-    return 4.0 * project_rgb_maxent_irradiance(cache.maxent, n);
-}
 bool radianceCacheValueValid(RadianceCache cache) {
-    return cache.nEff > 0.0
-        && !isnan(cache.nEff) && !isinf(cache.nEff)
-        && !any(isnan(cache.maxent.maxentR)) && !any(isinf(cache.maxent.maxentR))
-        && !any(isnan(cache.maxent.maxentG)) && !any(isinf(cache.maxent.maxentG))
-        && !any(isnan(cache.maxent.maxentB)) && !any(isinf(cache.maxent.maxentB));
-}
-vec4 rgb_maxent_luminance(RGBMaxEntEncoding e) {
-    return e.maxentR * 0.2126 + e.maxentG * 0.7152 + e.maxentB * 0.0722;
+    // No sum of nine finite half values can overflow FP32.
+    RcMoments m = cache.moments;
+    vec3 test = m.energy + m.vx + m.vy + m.vz + m.xx + m.yy + m.xy + m.xz + m.yz;
+    return cache.nEff > 0.0 && !isinf(cache.nEff)
+        && !any(isnan(test)) && !any(isinf(test));
 }
 RadianceCache emptyCache() {
-    RadianceCache rc;
-    rc.maxent.maxentR = vec4(0.0); rc.maxent.maxentG = vec4(0.0); rc.maxent.maxentB = vec4(0.0);
-    rc.nEff = 0.0;
-    rc.updateCount = 0u;
-    return rc;
+    return RadianceCache(emptyRcMoments(), vec3(0.0), 0.0, 0u);
 }
+uint rcPackHalf(vec2 values) {
+    return packHalf2x16(clamp(values, vec2(-65504.0), vec2(65504.0)));
+}
+// 27 FP16 coefficients, FP16 N_eff, uint counter and UNORM8 RGB sunlight.
+// Keep the update counter at word1.z for the one-word probe sequence read.
 PackedRadianceCache packRadianceCache(RadianceCache rc) {
-    vec4 r = clamp(rc.maxent.maxentR, vec4(-65504.0), vec4(65504.0));
-    vec4 g = clamp(rc.maxent.maxentG, vec4(-65504.0), vec4(65504.0));
-    vec4 b = clamp(rc.maxent.maxentB, vec4(-65504.0), vec4(65504.0));
+    RcMoments m = rc.moments;
     PackedRadianceCache p;
-    p.word0 = uvec4(
-        packHalf2x16(r.xy), packHalf2x16(r.zw),
-        packHalf2x16(g.xy), packHalf2x16(g.zw));
-    p.word1 = uvec4(packHalf2x16(b.xy),
-        packHalf2x16(b.zw),
-        rc.updateCount, floatBitsToUint(rc.nEff));
+    p.word0 = uvec4(rcPackHalf(m.energy.rg), rcPackHalf(vec2(m.energy.b, m.vx.r)),
+        rcPackHalf(m.vx.gb), rcPackHalf(m.vy.rg));
+    p.word1 = uvec4(rcPackHalf(vec2(m.vy.b, m.vz.r)), rcPackHalf(m.vz.gb),
+        rc.updateCount, packUnorm4x8(vec4(rc.sunTransmittance, 0.0)));
+    p.word2 = uvec4(rcPackHalf(m.xx.rg), rcPackHalf(vec2(m.xx.b, m.yy.r)),
+        rcPackHalf(m.yy.gb), rcPackHalf(m.xy.rg));
+    p.word3 = uvec4(rcPackHalf(vec2(m.xy.b, m.xz.r)), rcPackHalf(m.xz.gb),
+        rcPackHalf(m.yz.rg), rcPackHalf(vec2(m.yz.b, rc.nEff)));
     return p;
 }
-RadianceCache unpackRadianceCache(uvec4 word0, uvec4 word1) {
+RadianceCache unpackRadianceCache(uvec4 a, uvec4 b, uvec4 c, uvec4 d) {
     RadianceCache rc;
-    rc.maxent.maxentR = vec4(unpackHalf2x16(word0.x), unpackHalf2x16(word0.y));
-    rc.maxent.maxentG = vec4(unpackHalf2x16(word0.z), unpackHalf2x16(word0.w));
-    rc.maxent.maxentB = vec4(unpackHalf2x16(word1.x), unpackHalf2x16(word1.y));
-    rc.updateCount = word1.z;
-    rc.nEff = uintBitsToFloat(word1.w);
+    vec2 a1 = unpackHalf2x16(a.y), b0 = unpackHalf2x16(b.x);
+    vec2 c1 = unpackHalf2x16(c.y), d0 = unpackHalf2x16(d.x), d3 = unpackHalf2x16(d.w);
+    rc.moments.energy = vec3(unpackHalf2x16(a.x), a1.x);
+    rc.moments.vx = vec3(a1.y, unpackHalf2x16(a.z));
+    rc.moments.vy = vec3(unpackHalf2x16(a.w), b0.x);
+    rc.moments.vz = vec3(b0.y, unpackHalf2x16(b.y));
+    rc.moments.xx = vec3(unpackHalf2x16(c.x), c1.x);
+    rc.moments.yy = vec3(c1.y, unpackHalf2x16(c.z));
+    rc.moments.xy = vec3(unpackHalf2x16(c.w), d0.x);
+    rc.moments.xz = vec3(d0.y, unpackHalf2x16(d.y));
+    rc.moments.yz = vec3(unpackHalf2x16(d.z), d3.x);
+    rc.nEff = d3.y;
+    rc.updateCount = b.z;
+    rc.sunTransmittance = unpackUnorm4x8(b.w).rgb;
     return rc;
 }
 

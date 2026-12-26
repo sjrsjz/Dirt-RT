@@ -98,13 +98,11 @@ void handleFirstBounce_Diffuse(
 void handleSecondaryBounce(
     vec3 rd_i, vec3 ro_o, vec3 macroNormal, vec3 geometryNormal,
     material surf, LobeProbs lobes, int lobeType,
-    out vec3 bsdf_weight, out vec3 next_rd, out float sampledStrategyPdf,
-    out bool sampledDeltaLobe, out bool neeCompatible,
-    inout bool inside_state
+    out vec3 bsdf_weight, out vec3 next_rd, inout bool inside_state,
+    out float sampledStrategyPdf
 ) {
+    // No finite solar proposal competes with delta reflection or transmission.
     sampledStrategyPdf = 0.0;
-    sampledDeltaLobe = false;
-    neeCompatible = false;
     float surfaceIor = transportIorFromMaterial(surf);
     float n_i = inside_state ? surfaceIor : 1.0;
     float n_o = inside_state ? 1.0 : surfaceIor;
@@ -117,8 +115,7 @@ void handleSecondaryBounce(
 
     if (lobeType == REFLECTION) {
         // Reflection
-        sampledDeltaLobe = isDeltaSpecular(surf.R.x);
-        neeCompatible = true;
+        bool sampledDeltaLobe = isDeltaSpecular(surf.R.x);
         next_rd = reflect(rd_i,
                 sampledDeltaLobe ? macroNormal : microNormal);
         if (dot(next_rd, geometryNormal) < 0.0) {
@@ -144,7 +141,7 @@ void handleSecondaryBounce(
                     surf.S.y, rs, surf.R.x,
                     fSpecTimesNoL_val, pdfNDF, qLiResponse)) {
                 bsdf_weight = qLiResponse / lobes.P_spec;
-                sampledStrategyPdf = pdfNDF * lobes.P_spec;
+                sampledStrategyPdf = lobes.P_spec * pdfNDF;
             } else {
                 bsdf_weight = vec3(0.0);
             }
@@ -171,7 +168,6 @@ void handleSecondaryBounce(
                 bsdf_weight = transmissionColor * (1.0 - F) * (rs * rs)
                         / max(lobes.P_refr, 1e-8);
                 validTransmission = true;
-                sampledDeltaLobe = true;
             } else {
                 validTransmission = sampleTransmissionWeight(
                         -rd_i, next_rd, macroNormal, microNormal,
@@ -187,7 +183,6 @@ void handleSecondaryBounce(
         }
     } else {
         // Diffuse
-        neeCompatible = true;
         vec3 fDiffuseTimesNoL;
         float pdfDiffuse;
         vec3 diffuseColor = surf.Cd

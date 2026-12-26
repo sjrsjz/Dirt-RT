@@ -1,6 +1,6 @@
 #version 430 core
 
-// In-place sparse temporal EMA with exact Kish effective sample count (N_eff).
+// In-place sparse temporal EMA. Compute Kish N_eff in FP32 and store as FP16.
 // Each pool voxel has one invocation, so no atomics or extra SSBO storage are needed.
 #include "/lib/buffers/radiance_cache.glsl"
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
@@ -29,12 +29,19 @@ RadianceCache smoothTemporalRadiance(RadianceCache current,
     float newNeff = 1.0 / (alpha * alpha + (oneMinusAlpha * oneMinusAlpha) / prevNeff);
 
     RadianceCache result;
-    result.maxent.maxentR = mix(previousFiltered.maxent.maxentR, current.maxent.maxentR, alpha);
-    result.maxent.maxentG = mix(previousFiltered.maxent.maxentG, current.maxent.maxentG, alpha);
-    result.maxent.maxentB = mix(previousFiltered.maxent.maxentB, current.maxent.maxentB, alpha);
+    result.moments = mixRcMoments(previousFiltered.moments, current.moments, alpha);
+    result.sunTransmittance = mix(previousFiltered.sunTransmittance, current.sunTransmittance, alpha);
     result.nEff = newNeff;
     result.updateCount = previousFiltered.updateCount + 1u;
     return result;
+}
+
+// Plain RGB8 rounding can leave several bright codes stuck in full shadow.
+// Rotate the rounding threshold per update, with a common phase for RGB.
+vec3 quantizeRcSun(vec3 t, ivec3 voxel, uint count) {
+    uint phase = radianceCacheHash(voxel) + count * 0x9e3779b9u;
+    float u = float(phase >> 16u) * (1.0 / 65536.0);
+    return floor(clamp(t, 0.0, 1.0) * 255.0 + u) / 255.0;
 }
 
 void main() {
@@ -53,12 +60,13 @@ void main() {
     if (hasHistory && !radianceCacheShouldUpdate(worldVoxel, frameStamp)) return;
 
     RadianceCache current = loadRadianceCachePlanesResolved(
-        address, RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1);
+        address, RC_CURRENT);
     RadianceCache previousFiltered = hasHistory
-        ? loadRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1)
+        ? loadRadianceCachePlanesResolved(address, RC_FILTERED)
         : emptyCache();
 
     RadianceCache filtered = smoothTemporalRadiance(current, previousFiltered);
-    storeRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1,
+    filtered.sunTransmittance = quantizeRcSun(filtered.sunTransmittance, worldVoxel, filtered.updateCount);
+    storeRadianceCachePlanesResolved(address, RC_FILTERED,
         filtered);
 }

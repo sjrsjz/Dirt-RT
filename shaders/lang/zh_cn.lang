@@ -21,6 +21,10 @@ screen.DIFFUSE_CLOSURE = 漫反射解码器对比
 # ===========================================================================
 # 1. 光线追踪
 # ===========================================================================
+option.RT_DH = 远景地形光追
+option.RT_DH.comment = 使用 Distant Horizons 的远景地形和材质，光追距离随 DH 视距调整。需要 DH 3.4.1 和 Vulkanite。
+value.RT_DH.0 = 关
+value.RT_DH.1 = 开
 option.RAY_BOUNCES = 光线弹射次数
 option.RAY_BOUNCES.comment = 每条光线最多弹射几次。次数越高，室内间接光和玻璃折射越准确，但更吃显卡性能。
 
@@ -41,10 +45,10 @@ option.SPECULAR_PATH_GUIDING_STRENGTH = 镜面反射路径引导
 option.SPECULAR_PATH_GUIDING_STRENGTH.comment = 利用上一帧降噪后的反射光照引导粗糙镜面采样，降低高光噪点；设为 0 恢复纯物理 BRDF 采样。
 
 option.TERRAIN_DI_RIS_CANDIDATES = 光源 RIS 候选数
-option.TERRAIN_DI_RIS_CANDIDATES.comment = 主表面漫反射和镜面反射每次评估的光源数。1 为单候选，0 仅关闭主表面方块光源直接采样。二级缓存和水下采样单独处理。
+option.TERRAIN_DI_RIS_CANDIDATES.comment = 同一主表面的漫反射与镜面反射共用一组候选，选出一个光源检测阴影。0 仅关闭主表面方块光源采样，缓存探针可单独采样。
 
 option.TERRAIN_DI_RIS_STRENGTH = 光源 RIS 引导强度
-option.TERRAIN_DI_RIS_STRENGTH.comment = 控制上一帧光照方向对候选打分的影响。设为 0 时漫反射使用单候选，镜面反射仍按反射分布选择候选。
+option.TERRAIN_DI_RIS_STRENGTH.comment = 控制上一帧两路光照方向对联合候选打分的影响。设为 0 时仍按材质和反射分布选择候选。
 
 # ===========================================================================
 # 2. 天空与体积光
@@ -57,13 +61,13 @@ option.SUN_PATH_ROTATION.comment = 倾斜太阳与月亮的运行轨道（类似
 suffix.SUN_PATH_ROTATION = °
 
 option.VOLUMETRIC_FOG = 太阳体积光
-option.VOLUMETRIC_FOG.comment = 在主世界启用太阳光柱（丁达尔效应）与局部高度雾。依赖「物理大气散射」。
+option.VOLUMETRIC_FOG.comment = 在主世界启用太阳光柱与局部高度雾。近景表面前的雾光由太阳遮挡决定，雾距之外保留大气透视。依赖「物理大气散射」。
 
 option.VOLUMETRIC_FOG_EXTINCTION = 体积雾浓度
 option.VOLUMETRIC_FOG_EXTINCTION.comment = 晴天海平面及以下的基础雾气浓度，雨天会自动加浓。
 
-option.VOLUMETRIC_FOG_DISTANCE = 体积雾最大距离
-option.VOLUMETRIC_FOG_DISTANCE.comment = 体积光与局部雾的渲染半径（方块）。调大可看到更远的光柱，也会略微增加开销。
+option.VOLUMETRIC_FOG_DISTANCE = 体积雾半径
+option.VOLUMETRIC_FOG_DISTANCE.comment = 控制侧向和背向太阳时的雾距。朝向太阳时，沿视线的雾距随夹角减小而延长，最远可达 383 格。
 suffix.VOLUMETRIC_FOG_DISTANCE = \ 格
 
 option.END_SKYBOX = 末地天空风格
@@ -116,14 +120,18 @@ option.BINARY_SEARCH_STEPS.comment = 步进后的二分细化次数。调高可�
 # 4. 辐射率缓存
 # ===========================================================================
 option.RADIANCE_CACHE_SCREEN_L1 = 屏幕空间一级缓存
-option.RADIANCE_CACHE_SCREEN_L1.comment = 次级反弹命中屏幕内不透明表面时，直接复用上一帧的漫反射光照，大幅节省追踪开销（需开启 EON 粗糙漫反射）。
+option.RADIANCE_CACHE_SCREEN_L1.comment = 首次续追命中屏幕内不透明表面时，复用上一帧的漫反射和粗糙镜面光照。漫反射复用需要开启 EON。
 value.RADIANCE_CACHE_SCREEN_L1.0 = 关
 value.RADIANCE_CACHE_SCREEN_L1.1 = 开
 
-option.RADIANCE_CACHE_TERRAIN_NEE = 二级缓存方块光源直接采样
-option.RADIANCE_CACHE_TERRAIN_NEE.comment = 开启时在路径终止于二级缓存及探针命中表面时显式采样方块光源。关闭后改用探针击中发光面的贡献，小光源可能更嘈杂或收敛更慢。主表面采样保持不变。
-value.RADIANCE_CACHE_TERRAIN_NEE.0 = 关
-value.RADIANCE_CACHE_TERRAIN_NEE.1 = 开
+option.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD = L1 镜面复用阈值
+option.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD.comment = 命中材质的 GGX α 达到此值时尝试复用屏幕镜面历史。α 是感知粗糙度的平方。调低可覆盖更光滑的表面，但可能引入错位高光。设为 0 仅关闭镜面复用。
+value.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD.0.0 = 关
+
+option.RADIANCE_CACHE_PROBE_NEE = 探针方块光源采样
+option.RADIANCE_CACHE_PROBE_NEE.comment = 更新探针时从探针位置直接采样一个方块光源，与球面采样加权合并。关闭后只靠球面射线击中发光面，小光源可能收敛较慢。读取缓存时均不额外发射阴影射线。
+value.RADIANCE_CACHE_PROBE_NEE.0 = 关
+value.RADIANCE_CACHE_PROBE_NEE.1 = 开
 
 option.VOXEL_SIZE = 缓存体素大小
 option.VOXEL_SIZE.comment = 世界空间辐射率缓存的单个网格边长。越小间接光空间细节越精细，但占用更多缓存块。
@@ -135,7 +143,10 @@ option.RADIANCE_CACHE_UPDATE_PERIOD.comment = 已驻留缓存每隔几帧更新�
 option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = 漫反射接入跳数
 option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = 漫反射光线从第几跳开始改读世界空间缓存（相机直视表面为第 1 跳）。调高可减少体素块感，但追踪更多光线。
 
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = 粗糙反射接入阈值
+option.RADIANCE_CACHE_FIRST_REFLECTION_THRESHOLD = 首跳反射 L2 阈值
+option.RADIANCE_CACHE_FIRST_REFLECTION_THRESHOLD.comment = 主表面的 GGX α 低于此值时，首次反射命中只允许使用 L1，未命中则继续追踪。调高可减少光滑反射中的体素噪点，增加追踪开销。设为 0 或反弹上限为 2 时保留原策略。
+
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = L2 粗糙反射接入阈值
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = 次级反射的粗糙度高于此值时直接读取缓存并停止追踪。调低性能更高，调高能保留更清晰的二次反射。
 
 # -- 缓存高级参数 --
@@ -289,6 +300,7 @@ value.DEBUG_VIEW.41 = 【折射】虚像端点距离
 value.DEBUG_VIEW.50 = 【路径引导】最终 MaxEnt 方向
 value.DEBUG_VIEW.51 = 【辐射缓存】表面历史 + 首表面光
 value.DEBUG_VIEW.52 = 【辐射缓存】本帧原始辐照度
+value.DEBUG_VIEW.53 = 【辐射缓存】9DOF 滤波结果（不含太阳直射）
 value.DEBUG_VIEW.54 = 【辐射缓存】Kish 有效样本数 N_eff
 value.DEBUG_VIEW.55 = 【辐射缓存】最终滤波辐照度
 value.DEBUG_VIEW.60 = 【运动】实体匹配状态

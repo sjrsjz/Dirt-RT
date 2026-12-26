@@ -76,7 +76,7 @@ CONFIDENCE_FIXTURE = '''
 #include "/denoiser/core/geometry.glsl"
 #include "/denoiser/core/state.glsl"
 layout(local_size_x = 1) in;
-layout(std430, binding = 0) writeonly buffer ConfidenceResult { vec4 result[4]; };
+layout(std430, binding = 0) writeonly buffer ConfidenceResult { vec4 result[12]; };
 
 uvec4 momentLoadGuide(ivec2 p) {
 #if MOMENT_PROBE
@@ -87,10 +87,11 @@ uvec4 momentLoadGuide(ivec2 p) {
 }
 
 uvec4 momentLoadSignal(ivec2 p) {
-    uint test = gl_GlobalInvocationID.x;
+    uint test = gl_GlobalInvocationID.x % 4u;
     float y = 1.0 + float(p.x);
     float q = test < 2u ? (p.x == 0 ? 0.125 : 1.0) : (test == 2u ? 0.125 : 1.0);
-    return momentPack(MomentState(vec4(0.0, 0.0, 0.0, y), vec2(0.0), sqrt(1.0 + y * y), q));
+    float m = p.x == 0 ? 0.25 : -0.75;
+    return momentPack(MomentState(vec4(m, 0.0, 0.0, y), vec2(0.0), sqrt(1.0 + y * y), q));
 }
 
 #include "/denoiser/core/spatial.glsl"
@@ -110,48 +111,63 @@ void main() {
     guide.sharpness = 15.0;
 #endif
     MomentSpatialSum sum = MomentSpatialSum(vec4(0.0), vec2(0.0), 0.0, 0.0, 0.0, 0.0);
-    vec2 centerPopulation = momentSpatialPopulation(center);
-    guide.tapVarianceScale = momentSpatialTapVarianceScale;
-    vec2 weightedCenter = momentSpatialCenterVarianceScale * centerPopulation;
-    momentSpatialTap(sum, center, weightedCenter, guide, p, offset,
-        ivec2(2, 1), 0.5, vec2(0.5, 0.0), 0.0, false);
-    result[test] = vec4(sum.mass, centerPopulation.x, momentSpatialPopulation(neighbor).x, center.q);
+    vec2 gate = test < 4u ? vec2(0.5, 0.0) : (test < 8u ? vec2(0.0, 0.5) : vec2(0.0));
+    MomentTapPair pair = MomentTapPair(vec2(offset), gate, 0.5, 0.0);
+    momentSpatialTap(sum, center, guide, p + offset, ivec2(2, 1), pair);
+    result[test] = vec4(sum.mass, momentSpatialPopulation(center, neighbor), center.q);
 }
 '''
 
 
 def check_spatial_confidence(ctx, report_dir):
     cases = ('64_from_1_spp', '1_from_64_spp', '64_from_64_spp', '1_from_1_spp')
-    core = (ROOT/'shaders/denoiser/core/spatial.glsl').read_text(encoding='utf-8')
-    eps = float(re.search(r'momentSpatialInverseQEpsilon = ([^;]+);', core)[1])
-    neighbor_q = np.array([1.0, 0.125, 0.125, 1.0], dtype='f4')
+    # Independent reference in sample-count form. The first two cases exchange
+    # receiver and donor, so the pooled population must remain unchanged.
+    count_a = np.array([64., 1., 64., 1.])
+    count_b = np.array([1., 64., 64., 1.])
+    first = np.array([0, 1, 0, 1])
+    q = 1. / np.sqrt(count_a)
+    data = np.array([[1., 0.25, np.sqrt(2.)], [2., -0.75, np.sqrt(5.)]], dtype='f2').astype('f8')
+    data[:, 2] **= 2
     weights = {}
     for probe, scale in enumerate(('full', 'probe')):
         model = (ROOT/f'shaders/denoiser/models/spatial_{scale}_model.glsl').read_text(encoding='utf-8')
-        center_scale, tap_scale = (float(re.search(rf'momentSpatial{site}VarianceScale = ([^;]+);', model)[1])
-                                   for site in ('Center', 'Tap'))
-        assert np.isclose(center_scale + tap_scale, 2.0)
+        prior = float(re.search(r'momentSpatialPrior = ([^;]+);', model)[1])
+        m_scale = re.search(r'MOMENT_LEVEL == 1[\s\S]*?momentSpatialDonorScale = ([^;]+);', model)
+        donor_scale = float(m_scale[1]) if m_scale else 1.0
+        eff_b = count_b / donor_scale
+        total = count_a + eff_b
+        mu, m, second = ((count_a[:, None]*data[first] + eff_b[:, None]*data[1-first]) / total[:, None]).T
+        vy = (1. - 1./total)*np.maximum(second-mu**2, 0.) + (prior*mu)**2 / total
+        vm = np.maximum(vy + mu**2 - m**2, 0.)
+        variance = 2. * q**2 * np.stack([vy, vm])
+        residual = (0.5 / np.sqrt(variance)).astype('f2').astype('f4')
+        squared = (residual * residual).astype('f2').astype('f4')
+        expected = 0.5 * np.exp(-squared)
+        expected = np.where(expected >= 2**-14, expected.astype('f2'), expected)
+        conf_scale = count_b if not probe else np.ones_like(count_a)
+        expected = expected * conf_scale
+        expected_ungated = 0.5 * conf_scale
         for specular, channel in enumerate(('diffuse', 'specular')):
             variant = f'{scale}_{channel}'
             fixture = report_dir / f'confidence_{variant}.csh'
             prefix = f'#define MOMENT_PROBE {probe}\n#define MOMENT_SPECULAR {specular}\n'
             fixture.write_text(prefix + CONFIDENCE_FIXTURE, encoding='utf-8')
             shader = ctx.compute_shader(gl_source(ROOT / 'shaders', fixture))
-            buffer = ctx.buffer(reserve=4 * 16)
+            buffer = ctx.buffer(reserve=12 * 16)
             buffer.bind_to_storage_buffer(0)
-            shader.run(4)
+            shader.run(12)
             ctx.memory_barrier()
-            weight, center, neighbor, q = np.frombuffer(buffer.read(), '<f4').reshape(4, 4).T
-            np.testing.assert_array_equal(q, [0.125, 1.0, 0.125, 1.0])
-            variance = (center_scale*center + tap_scale*neighbor) * q**2
-            residual = (0.5 / np.sqrt(variance)).astype('f2').astype('f4')
-            squared = (residual * residual).astype('f2').astype('f4')
-            expected = 0.5 * np.exp(-squared)
-            expected = np.where(expected >= 2**-14, expected.astype('f2'), expected)
-            expected *= (q**2 + eps) / (neighbor_q**2 + eps)
-            np.testing.assert_allclose(weight, expected, rtol=0.002)
-            assert weight[0] < weight[1], (variant, weight)
-            weights[variant] = dict(zip(cases, map(float, weight)))
+            result = np.frombuffer(buffer.read(), '<f4').reshape(3, 4, 4)
+            np.testing.assert_array_equal(result[0, :, 3], q)
+            np.testing.assert_allclose(result[0, :, 1:3], np.stack([vy, vm], axis=1), rtol=2e-6)
+            weight = result[:, :, 0]
+            np.testing.assert_allclose(weight[:2], expected, rtol=0.002)
+            # Full-res level 1 applies BLUE precision scaling (count_b / count_a); probe stays unscaled.
+            np.testing.assert_allclose(weight[2], expected_ungated, rtol=1e-6)
+            assert np.all(weight[:2, 0] < weight[:2, 1]), (variant, weight)
+            weights[variant] = {name: dict(zip(cases, map(float, row)))
+                                for name, row in zip(('luminance', 'direction', 'ungated'), weight)}
             buffer.release()
             shader.release()
     return weights
@@ -409,8 +425,9 @@ def run_variant(ctx, fixture, fast, specular_probe_mode=None):
                 else:
                     np.testing.assert_allclose(t[center][:7], r[center][:7], atol=0.003)
             if f == 5:
-                alpha = (r[center][3] - 2.0 * (channel + 1)) / (light_step * (channel + 1))
-                expected_b = (1.0 - alpha) * (2.0 * (channel + 1)) ** 2 + alpha * y ** 2
+                y_old = 2.0 * (channel + 1)
+                alpha = (r[center][3] - y_old) / (light_step * (channel + 1))
+                expected_b = (1.0 - alpha) * y_old ** 2 + alpha * y ** 2
                 np.testing.assert_allclose(r[center][6] ** 2, expected_b, rtol=0.002)
             assert 0.0 < t[center][7] <= r[center][7]
         if f == 5 and fast:
@@ -425,7 +442,6 @@ def run_variant(ctx, fixture, fast, specular_probe_mode=None):
             assert np.count_nonzero(filtered[1][:, :, 3]) > 1
             np.testing.assert_allclose(raw[1][center][7], 1/np.sqrt(f - 6), atol=0.001)
 
-        np.testing.assert_array_equal(plane(diffuse, 3), plane(diffuse, 6 + f % 2))
         np.testing.assert_array_equal(plane(reflect, 0)[..., :3], plane(reflect, 3)[..., :3])
         trace.append({'raw_y': [float(x[center][3]) for x in raw],
                       'raw_q': [float(x[center][7]) for x in raw],
@@ -550,14 +566,15 @@ def main():
     y, x = np.unravel_index(np.argmax(alpha_difference), alpha_difference.shape)
     assert alpha_difference[y, x] > 0.001
     report = {'renderer': ctx.info['GL_RENDERER'], 'resolution': [67, 23],
-              'spatial_confidence': spatial_confidence, 'response_off': off,
+              'spatial_confidence': spatial_confidence,
+              'response_off': off,
               'response_on': current, 'paired_response': paired,
               'light_step_comparison': {'pixel_xy': [int(x), int(y)],
                                         'current_only_alpha': float(current_alpha[y, x]),
                                         'paired_alpha': float(paired_alpha[y, x])}}
-    for off, on in zip(report['response_off']['frames'][4]['raw_y'],
-                       report['response_on']['frames'][4]['raw_y']):
-        assert on > off + 0.02, (off, on)
+    for baseline_y, legacy_y in zip(report['response_off']['frames'][4]['raw_y'],
+                                    report['response_on']['frames'][4]['raw_y']):
+        assert legacy_y > baseline_y + 0.02, (baseline_y, legacy_y)
     serialized = json.dumps(report, indent=2)
     (report_dir / 'report.json').write_text(serialized+'\n', encoding='utf-8')
     print(serialized)

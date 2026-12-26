@@ -15,16 +15,31 @@ void main() {
     uint primitive = uint(gl_PrimitiveID);
     uint quadIndex = primitive >> 1u;
     uint firstCorner = 1u + (primitive & 1u);
-    uint blockTag = RT_QUAD_VERTEX(slot, quadIndex, 0u).blockAndMidBlock.x;
     float t = gl_HitTEXT;
-    vec4 albedo = sampleHitCoverage(slot, quadIndex, firstCorner, blockTag,
-        baryCoord, shadow.cone.x + t * shadow.cone.y);
+    int blockID;
+    vec4 albedo;
+    #ifdef DIRT_RT_DH
+    if ((uint(gl_InstanceCustomIndexEXT) & VLT_DH_FLAG) != 0u) {
+        VltDhHit dh = vltDhLoad(uint(gl_InstanceCustomIndexEXT), primitive, baryCoord);
+        if (vltDhCovered(gl_WorldRayOriginEXT + t * gl_WorldRayDirectionEXT, dh.normal)) {
+            ignoreIntersectionEXT;
+            return;
+        }
+        albedo = dh.color;
+        blockID = dh.materialId == VLT_DH_WATER ? BLOCK_WATER : 0;
+    } else
+    #endif
+    {
+        uint blockTag = RT_QUAD_VERTEX(slot, quadIndex, 0u).blockAndMidBlock.x;
+        blockID = rtBlockID(blockTag);
+        albedo = sampleHitCoverage(slot, quadIndex, firstCorner, blockTag,
+            baryCoord, shadow.cone.x + t * shadow.cone.y);
+    }
     if (albedo.a < 0.1) {
         ignoreIntersectionEXT;
         return;
     }
 
-    int blockID = rtBlockID(blockTag);
     if (isTransmissiveBlock(blockID)) {
         bool inside = (shadow.state & RT_SHADOW_INSIDE) != 0u;
         int medium;

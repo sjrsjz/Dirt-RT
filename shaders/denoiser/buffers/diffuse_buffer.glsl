@@ -10,7 +10,7 @@
 // ===========================================================================
 // Binding 2 — DiffuseBuffer pack/unpack (uvec4 raw-integer storage)
 // ===========================================================================
-// N0 raw RT, N1 raw temporal history, N3 reprojected raw then final output.
+// N0 raw RT, N1 raw temporal history, N3 prepared raw reprojection.
 // N2/N5 alternate geometry and frame tags. The current plane stages accepted
 // coverage and the history q increment until temporal writes the new geometry.
 // N4 first opaque surface, including transmissive background substitutions.
@@ -185,6 +185,22 @@ void writeDiffuseSurfaceInvalid(uvec2 xy) {
         uvec4(0u, 0u, 0u, floatBitsToUint(-1.0));
 }
 
+// N4 keeps its geometry/depth contract for the denoiser. The other bits
+// let ray7 shade the actual diffuse endpoint behind a transparent boundary.
+// Roughness is clamped to [0, 1] (FP16 <= 0x3c00), leaving bits 14-15 free:
+// bit 15 marks diffuse eligibility and bit 14 marks a water endpoint medium.
+void writeDiffuseSurfaceDI(uvec2 xy, vec3 geometryNormal, vec3 macroNormal,
+        float distance, float roughness, bool activeDiffuse, bool substituted,
+        bool inWater, float specProbability) {
+    uint flags = (packHalf2x16(vec2(clamp(roughness, 0.0, 1.0), 0.0)) & 0x3fffu)
+        | (inWater ? 0x4000u : 0u)
+        | (activeDiffuse ? 0x8000u : 0u);
+    diffuseBuffer.data[addr(DIF_N_SURFACE, xy)] = uvec4(
+        (encodeDiffuseNormalOct8(geometryNormal) << 16u) | flags,
+        substituted ? encodeNormalU(geometryNormal) : floatBitsToUint(specProbability),
+        substituted ? encodeNormalU(macroNormal) : 0u, floatBitsToUint(distance));
+}
+
 void writeDiffuseSurface(uvec2 xy, vec3 geometryNormal, float distance) {
     diffuseBuffer.data[addr(DIF_N_SURFACE, xy)] = uvec4(
         encodeDiffuseNormalOct8(geometryNormal) << 16u,
@@ -231,7 +247,8 @@ uvec4 readDiffuseHistGeoRawForFrame(uvec2 xy, uint currentFrameId) {
 }
 
 // ===========================================================================
-// N3 — Prepared raw history before temporal, then final filtered lighting
+// N3 — Prepared raw history before temporal; final filtered output lives in
+// the current denoised parity plane (DIF_N_DENOISED_A/B).
 // ===========================================================================
 // .w = packHalf2x16(sqrt(E[Y^2]), q)
 
@@ -240,7 +257,7 @@ uvec4 readDiffuseSwapRaw(uvec2 xy) {
 }
 
 MaxEntEncoding readDiffuseFiltered(uvec2 xy) {
-    MomentState signal = momentRead(readDiffuseSwapRaw(xy));
+    MomentState signal = momentRead(readDiffuseDenoisedCurrentRaw(xy));
     return MaxEntEncoding(signal.mean, signal.chroma);
 }
 

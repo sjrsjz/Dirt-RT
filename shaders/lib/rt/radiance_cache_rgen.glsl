@@ -11,7 +11,7 @@ RadianceCache samplePreviousRadianceCache(vec3 worldPos) {
     if (!isRadianceCacheSampleInBounds(voxelCoord)) return emptyCache();
     RadianceCacheAddress address = findRadianceCacheAddress(worldPos);
     if (!radianceCacheResolvedPoolAddressHasHistory(address, cam.frameId)) return emptyCache();
-    return loadRadianceCachePlanesResolved(address, RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+    return loadRadianceCachePlanesResolved(address, RC_FILTERED);
 }
 
 vec3 sampleProbeJitter(ivec3 voxelCoord, uint updateIndex) {
@@ -30,6 +30,40 @@ vec3 sampleUniformSphereR2(ivec3 voxelCoord, uint updateIndex) {
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float phi = 2.0 * PI * xi.y;
     return vec3(sinTheta * cos(phi), cosTheta, sinTheta * sin(phi));
+}
+
+// This cache represents an average over the sphere, not an integral.
+// One uniform draw (density u) and one light draw (density p) give the
+// same factor u/(u+p) on either side of balance MIS after normalization.
+const float RC_SPHERE_PDF = 1.0 / (4.0 * PI);
+float probeLightWeight(float lightPdf) {
+    if (!(lightPdf > 0.0) || isinf(lightPdf)) return 1.0;
+    return RC_SPHERE_PDF / (RC_SPHERE_PDF + lightPdf);
+}
+
+vec3 sampleProbeSun(vec3 origin) {
+    vec3 wi = skySunDirection();
+    if (isDarkened || !rcSunAboveHorizon(origin.y, wi)) return vec3(0.0);
+    vec3 transmission;
+    if (!traceSunVisibility(origin, wi, 0, transmission)) return vec3(0.0);
+    return transmission;
+}
+
+void sampleProbeTerrain(vec3 origin, inout RcMoments moments) {
+    #if defined(TERRAIN_LIGHT_BVH) && RADIANCE_CACHE_PROBE_NEE
+    // A zero normal disables the conservative AABB hemisphere rejection.
+    // Both selection and reverse lookup must see the same full sphere.
+    VltLightSample light;
+    if (!vltSampleTerrainLight(origin, vec3(0.0),
+            vec3(getRandom(), getRandom(), getRandom()), light) || isinf(light.pdf)) return;
+    vec3 delta = light.position - origin;
+    float distance = length(delta);
+    if (!terrainLightInRange(distance)) return;
+    vec3 wi = delta / distance;
+    vec3 Li;
+    if (traceTerrainLight(origin, light, wi, distance, false, Li))
+        accumulateRcIncident(moments, Li * probeLightWeight(light.pdf), wi);
+    #endif
 }
 
 vec3 evaluateRadianceCacheHit(SurfaceRayPayload hit, vec3 rayOrigin, vec3 rayDirection) {
@@ -54,51 +88,21 @@ vec3 evaluateRadianceCacheHit(SurfaceRayPayload hit, vec3 rayOrigin, vec3 rayDir
     vec3 recursiveSamplePos = hitPos + geometryNormal * RADIANCE_CACHE_SURFACE_EPSILON;
     RadianceCache recursiveCache = samplePreviousRadianceCache(recursiveSamplePos);
     vec3 recursiveDiffuseIncident = radianceCacheValueValid(recursiveCache)
-        ? radianceCacheDiffuseIncident(recursiveCache, macroNormal) : vec3(0.0);
+        ? radianceCacheDiffuseIncident(recursiveCache, macroNormal, geometryNormal, hitPos.y)
+        : vec3(0.0);
     vec3 diffuseAlbedo = evaluateDiffuseAlbedo(surf, rayDirection, macroNormal);
 
-    vec3 traceLightDir = -skySunDirection();
-    vec3 directIncident = vec3(0.0);
-    if (dot(geometryNormal, traceLightDir) < 0.0 && !isDarkened) {
-        directIncident = evalDirectDiffuseIncident(
-                hitPos,
-                geometryNormal,
-                macroNormal,
-                rayDirection,
-                traceLightDir,
-                false
-            );
-    }
-
+    // Reflected sunlight is indirect at the probe and belongs in the moments.
+    // Only emission at this hit overlaps the light proposal from the probe.
+    vec3 diffuseRadiance = recursiveDiffuseIncident * diffuseAlbedo;
     vec3 surfaceEmission = surf.light;
-    // When explicit L2 sampling is off, retain hit emission for both the
-    // recursive probe feedback and the terminating path in ray1/ray2.
-    #if defined(TERRAIN_LIGHT_BVH) && RADIANCE_CACHE_TERRAIN_NEE
-    bool terrainBvhActive = vltTerrainLightCount() != 0u;
-    if (terrainBvhActive) {
-        // Mirror the sun-separation invariant: LightBVH emitters are evaluated
-        // explicitly via NEE at every cache hit and cache-terminating vertex,
-        // so exclude their direct self-emission here to prevent multi-bounce double counting.
-        if (any(greaterThan(surfaceEmission, vec3(0.0)))
-                && vltIsTerrainLightQuad(hit.geometry, hit.primitive)) {
-            surfaceEmission = vec3(0.0);
-        }
-
-        vec3 wi, Li;
-        float lightPdf;
-        if (sampleDirectTerrainLight(hitPos + geometryNormal * 0.001,
-                geometryNormal, macroNormal, false, wi, Li, lightPdf)) {
-            float NoL = max(dot(macroNormal, wi), 0.0);
-            vec3 terrainIncident = Li * (NoL / max(PI * lightPdf, 1e-20));
-            if (!any(isnan(terrainIncident)) && !any(isinf(terrainIncident))) {
-                directIncident += min(terrainIncident, vec3(32000.0));
-            }
-        }
+    #if defined(TERRAIN_LIGHT_BVH) && RADIANCE_CACHE_PROBE_NEE
+    if (any(greaterThan(surfaceEmission, vec3(0.0))) && terrainLightInRange(hit.distance)
+            && vltTerrainLightCount() != 0u) {
+        float pdf = vltTerrainLightPdf(rayOrigin, vec3(0.0), hitPos, hit.geometry, hit.primitive);
+        surfaceEmission *= probeLightWeight(pdf);
     }
     #endif
-
-    // Both terms are E/pi; apply the diffuse albedo exactly once.
-    vec3 diffuseRadiance = (recursiveDiffuseIncident + directIncident) * diffuseAlbedo;
 
     MediumResult medium = evalMedium(
             hit.distance,
@@ -149,9 +153,9 @@ void main() {
             && world_type_global != WORLD_THE_NETHER;
     #endif
 
-    // Read monotonic per-voxel update counter directly from RC_PLANE_FILTERED_1.z.
+    // Read only the monotonic update counter from the previous record.
     uint updateCount = hasHistory
-        ? rcLoad(rcPayloadAddress(poolAddress.slot, RC_PLANE_FILTERED_1, poolAddress.localIndex) + 2u)
+        ? rcLoad(rcPayloadAddress(poolAddress.slot, RC_FILTERED + 1u, poolAddress.localIndex) + 2u)
         : 0u;
 
     vec3 probeCenter = (vec3(worldVoxel) + 0.5) * VOXEL_SIZE;
@@ -161,19 +165,19 @@ void main() {
     rtCurrentConeSpread = 0.0;
 
     SurfaceRayPayload hit = traceSurfaceRay(probePosition, rayDirection,
-        RC_TRACE_T_MIN, RT_MAX_TRACE_DISTANCE, false);
+        RC_TRACE_T_MIN, rtTraceDistance(), false);
 
     vec3 radiance = hit.distance < -0.5
         ? sampleSkyNoSun(probePosition.y, rayDirection, -skySunDirection())
         : evaluateRadianceCacheHit(hit, probePosition, rayDirection);
 
-    if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
-    radiance = clamp(radiance, vec3(0.0), vec3(32000.0));
-
-    RadianceCache result;
-    result.maxent = radiance_to_rgb_maxent(radiance, rayDirection);
+    RadianceCache result = emptyCache();
+    result.sunTransmittance = sampleProbeSun(probePosition);
+    sampleProbeTerrain(probePosition, result.moments);
+    // Build the sphere moments after both visibility traces to reduce live state.
+    accumulateRcIncident(result.moments, radiance, rayDirection);
     result.nEff = 1.0;
     result.updateCount = updateCount + 1u;
     storeRadianceCachePlanesResolved(
-        poolAddress, RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1, result);
+        poolAddress, RC_CURRENT, result);
 }

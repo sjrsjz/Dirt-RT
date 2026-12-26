@@ -21,6 +21,10 @@ screen.DIFFUSE_CLOSURE = Diffuse Decoder Compare
 # ===========================================================================
 # 1. Ray Tracing
 # ===========================================================================
+option.RT_DH = Distant Horizons
+option.RT_DH.comment = Trace distant terrain with DH materials. Ray range follows the DH view distance. Requires DH 3.4.1 and Vulkanite.
+value.RT_DH.0 = Off
+value.RT_DH.1 = On
 option.RAY_BOUNCES = Ray Bounces
 option.RAY_BOUNCES.comment = Maximum bounces per camera ray. Higher values improve deep indirect light and glass transmission at higher GPU cost.
 
@@ -41,10 +45,10 @@ option.SPECULAR_PATH_GUIDING_STRENGTH = Specular Path Guiding
 option.SPECULAR_PATH_GUIDING_STRENGTH.comment = Uses previous denoised reflection lighting to guide rough glossy sampling and reduce highlight noise. Set to 0 for pure VNDF sampling.
 
 option.TERRAIN_DI_RIS_CANDIDATES = Block Light RIS Candidates
-option.TERRAIN_DI_RIS_CANDIDATES.comment = Candidates per primary diffuse or reflection shadow ray. 1 selects one candidate. 0 disables only primary block light sampling. L2 and underwater sampling are separate.
+option.TERRAIN_DI_RIS_CANDIDATES.comment = Diffuse and reflection on the same surface share one candidate set and shadow test. 0 disables only primary block light sampling. Probes have their own switch.
 
 option.TERRAIN_DI_RIS_STRENGTH = Block Light RIS Guiding
-option.TERRAIN_DI_RIS_STRENGTH.comment = Controls previous-frame guidance for scoring block lights. At 0, diffuse uses one candidate and reflection still scores candidates using its specular distribution.
+option.TERRAIN_DI_RIS_STRENGTH.comment = Controls previous-frame diffuse and specular guidance in the joint score. At 0, material and reflection response still guide selection.
 
 # ===========================================================================
 # 2. Atmosphere & Fog
@@ -57,13 +61,13 @@ option.SUN_PATH_ROTATION.comment = Tilts the sun and moon arc like changing lati
 suffix.SUN_PATH_ROTATION = °
 
 option.VOLUMETRIC_FOG = Solar Volumetric Fog
-option.VOLUMETRIC_FOG.comment = Enables sunlit godrays and local height fog in the Overworld. Requires Physical Atmosphere.
+option.VOLUMETRIC_FOG.comment = Enables sun shafts and local height fog in the Overworld. Sun visibility controls scattering in front of nearby surfaces. Aerial perspective continues beyond the fog range. Requires Physical Atmosphere.
 
 option.VOLUMETRIC_FOG_EXTINCTION = Fog Density
 option.VOLUMETRIC_FOG_EXTINCTION.comment = Base clear-weather fog density at or below sea level. Rain increases density automatically.
 
-option.VOLUMETRIC_FOG_DISTANCE = Fog Distance
-option.VOLUMETRIC_FOG_DISTANCE.comment = Maximum render radius in blocks for godrays and local volumetric fog.
+option.VOLUMETRIC_FOG_DISTANCE = Fog Radius
+option.VOLUMETRIC_FOG_DISTANCE.comment = Fog distance when looking sideways or away from the sun. Rays looking toward the sun can reach up to 383 blocks.
 suffix.VOLUMETRIC_FOG_DISTANCE = \ blocks
 
 option.END_SKYBOX = End Sky
@@ -116,14 +120,18 @@ option.BINARY_SEARCH_STEPS.comment = Binary refinement passes after linear march
 # 4. Radiance Cache
 # ===========================================================================
 option.RADIANCE_CACHE_SCREEN_L1 = Screen-Space L1 Cache
-option.RADIANCE_CACHE_SCREEN_L1.comment = Reuses previous-frame diffuse lighting when secondary rays hit opaque on-screen surfaces, greatly reducing tracing cost (requires EON Rough Diffuse).
+option.RADIANCE_CACHE_SCREEN_L1.comment = Reuses diffuse and rough reflection history at the first opaque on-screen continuation hit. Diffuse reuse requires EON.
 value.RADIANCE_CACHE_SCREEN_L1.0 = Off
 value.RADIANCE_CACHE_SCREEN_L1.1 = On
 
-option.RADIANCE_CACHE_TERRAIN_NEE = L2 Block Light Sampling
-option.RADIANCE_CACHE_TERRAIN_NEE.comment = Explicitly sample block lights at L2 path termination and probe hits. Turning this off uses probe hits on emitters, which may increase noise or slow convergence for small lights. Primary sampling is unchanged.
-value.RADIANCE_CACHE_TERRAIN_NEE.0 = Off
-value.RADIANCE_CACHE_TERRAIN_NEE.1 = On
+option.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD = L1 Reflection Minimum GGX Alpha
+option.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD.comment = Reuse screen reflection history at or above this local GGX alpha (squared perceptual roughness). Lower values can misplace highlights. Set to 0 to disable only reflection reuse.
+value.RADIANCE_CACHE_SCREEN_SPECULAR_THRESHOLD.0.0 = Off
+
+option.RADIANCE_CACHE_PROBE_NEE = Probe Block Light Sampling
+option.RADIANCE_CACHE_PROBE_NEE.comment = Sample one block light at each updated probe and combine with uniform sphere hits using MIS. Turning this off may slow convergence on small lights. Cache lookups never cast extra shadow rays.
+value.RADIANCE_CACHE_PROBE_NEE.0 = Off
+value.RADIANCE_CACHE_PROBE_NEE.1 = On
 
 option.VOXEL_SIZE = Cache Voxel Size
 option.VOXEL_SIZE.comment = Edge length of each world-space cache voxel. Smaller values capture finer indirect lighting detail using more cache bricks.
@@ -135,7 +143,10 @@ option.RADIANCE_CACHE_UPDATE_PERIOD.comment = Frames between ray updates for res
 option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE = Diffuse Cache Start Bounce
 option.RADIANCE_CACHE_DIFFUSE_MIN_BOUNCE.comment = Earliest diffuse bounce that reads the world-space cache (camera-visible surface is bounce 1). Higher values reduce voxel artifacts at higher ray cost.
 
-option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = Rough Reflection Cache Cutoff
+option.RADIANCE_CACHE_FIRST_REFLECTION_THRESHOLD = First Reflection L2 Threshold
+option.RADIANCE_CACHE_FIRST_REFLECTION_THRESHOLD.comment = Below this primary surface GGX alpha, the first reflected hit can reuse L1 or continue tracing. Higher values can reduce voxel noise at extra ray cost. Set to 0 to restore normal L2 access. A two-bounce limit keeps the L2 fallback.
+
+option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD = L2 Rough Reflection Cache Cutoff
 option.RADIANCE_CACHE_ROUGH_SPECULAR_THRESHOLD.comment = Secondary reflections rougher than this threshold terminate into the cache. Lower is faster; higher keeps sharper secondary reflections.
 
 # -- Cache Advanced --
@@ -289,6 +300,7 @@ value.DEBUG_VIEW.41 = [Refraction] Virtual Endpoint Distance
 value.DEBUG_VIEW.50 = [Path Guide] Final MaxEnt Direction
 value.DEBUG_VIEW.51 = [Radiance Cache] Surface History + Surface Light
 value.DEBUG_VIEW.52 = [Radiance Cache] Current Raw Irradiance
+value.DEBUG_VIEW.53 = [Radiance Cache] Filtered 9DOF Without Direct Sun
 value.DEBUG_VIEW.54 = [Radiance Cache] Kish Effective Samples N_eff
 value.DEBUG_VIEW.55 = [Radiance Cache] Final Filtered Irradiance
 value.DEBUG_VIEW.60 = [Motion] Entity Match Status

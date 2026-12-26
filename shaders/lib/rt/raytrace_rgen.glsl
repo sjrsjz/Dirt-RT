@@ -1,5 +1,5 @@
 // #version 460 core is declared by each enclosing rayN.rgen entry. ray0 owns
-// primary visibility and ray1..ray3 own the first lobes.
+// primary visibility, ray1..ray3 own continuations, and ray7 adds primary DI.
 // This orchestration file is never compiled alone.
 #extension GL_EXT_buffer_reference : enable
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
@@ -25,6 +25,7 @@
 #include "/lib/rt/camera_state.glsl"
 #include "/denoiser/history/diffuse_reprojection.glsl"
 #include "/lib/buffers/radiance_cache.glsl"
+#include "/lib/lighting/radiance_cache_sun.glsl"
 #include "/lib/pbr/material.glsl"
 #include "/lib/common.glsl"
 #if EON_ENABLED
@@ -85,7 +86,9 @@ float rtCurrentConeSpread = 0.0;
 #include "/lib/rt/raytrace/lighting.glsl"
 #include "/lib/rt/raytrace/gbuffer_io.glsl"
 #include "/lib/rt/raytrace/primary_pass.glsl"
-#if !defined(RADIANCE_CACHE_TRACE) && !defined(PRIMARY_GBUFFER_PASS) && !defined(FIRST_LOBE_REFRACTION)
+#if defined(PRIMARY_DI_PASS)
+#include "/lib/rt/raytrace/primary_di.glsl"
+#elif !defined(RADIANCE_CACHE_TRACE) && !defined(PRIMARY_GBUFFER_PASS) && !defined(FIRST_LOBE_REFRACTION)
 #include "/lib/rt/raytrace/bounces.glsl"
 #include "/lib/rt/raytrace/path_trace.glsl"
 #endif
@@ -110,7 +113,8 @@ bool clearSkyContinuation(uvec2 pixel) {
     #else
     if (primaryDistance >= -0.5) return false;
 
-    #if defined(FIRST_LOBE_DIFFUSE)
+    // ray1/2 clear both raw packets before ray7.
+    #if defined(FIRST_LOBE_DIFFUSE) && !defined(PRIMARY_DI_PASS)
     diffuseBuffer.data[addr(DIF_N_LIGHT, pixel)] = uvec4(0u);
     writeDiffuseSurfaceInvalid(pixel);
     invalidatePreparedDiffuseHistory(pixel, cam.frameId);
@@ -152,6 +156,10 @@ void main() {
 
     wseed = floatBitsToUint(hash12(px + fract(cam.frameId * vec2(0.6180339887498949, 0.4142135623730950))));
 
+    #ifdef PRIMARY_DI_PASS
+    // Independent draws from the two GI continuations, even at one candidate.
+    wseed ^= 0x924d31b7u;
+    #endif
     vec3 seed0 = vec3(randcore4(), randcore4(), randcore4());
     wseed3.x = floatBitsToUint(seed0.x);
     wseed3.y = floatBitsToUint(seed0.y);
@@ -160,6 +168,8 @@ void main() {
     setSkyVars(currentWorldType);
     #if defined(PRIMARY_GBUFFER_PASS)
     TracePrimaryGBuffer(pixel, origin, direction);
+    #elif defined(PRIMARY_DI_PASS)
+    tracePrimaryDI(pixel, origin, direction, -skySunDirection());
     #elif defined(FIRST_LOBE_REFRACTION)
     TraceRefractionPSR(pixel, origin, direction);
     #else

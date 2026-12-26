@@ -12,6 +12,7 @@
 #include "/lib/buffers/radiance_cache.glsl"
 #include "/lib/common.glsl"
 #include "/lib/sky.glsl"
+#include "/lib/lighting/radiance_cache_sun.glsl"
 #if defined(VOLUMETRIC_FOG) && defined(ATMOSPHERE_LUT)
 #include "/lib/volume_fog/composite.glsl"
 #endif
@@ -112,7 +113,7 @@ void main() {
         bool hasShaft;
         float shaftDepth = evaluateFogShaftDepth(pixelPrimaryRay, primaryDistance, hasShaft);
         float normDepth = log2(1.0 + max(shaftDepth, 0.0))
-            / log2(1.0 + max(VOLUMETRIC_FOG_DISTANCE, 1.0));
+            / log2(1.0 + FOG_SUNWARD_LIMIT);
         fragColor.xyz = hasShaft
             ? jetColormap(clamp(normDepth, 0.0, 1.0))
             : vec3(0.03);
@@ -400,6 +401,7 @@ void main() {
     #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_SURFACE_HISTORY_SAMPLE
     // Nearest-voxel history-cache irradiance at the visible surface.
     {
+        setSkyVars(world_type_global);
         vec3 relativePos;
         float distance;
         readPrimaryPosition(xy, relativePos, distance);
@@ -410,7 +412,8 @@ void main() {
         if (isRadianceCacheSampleInBounds(cacheCoord)) {
             RadianceCache cache = sampleRadianceCacheHist(cacheCoord, camPos);
             fragColor.xyz = radianceCacheValueValid(cache)
-                ? radianceCacheDiffuseIncident(cache, textureNormal) : vec3(0.0);
+                ? radianceCacheDiffuseIncident(cache, textureNormal, geometryNormal, surfaceWorldPos.y)
+                : vec3(0.0);
         } else {
             fragColor.xyz = vec3(0.0);
         }
@@ -419,6 +422,7 @@ void main() {
 
     #elif DEBUG_VIEW >= DEBUG_VIEW_RADIANCE_CACHE_CURRENT_IRRADIANCE && DEBUG_VIEW <= DEBUG_VIEW_RADIANCE_CACHE_FILTERED_IRRADIANCE
     {
+        setSkyVars(world_type_global);
         vec3 relativePos;
         float distance;
         readPrimaryPosition(xy, relativePos, distance);
@@ -430,19 +434,25 @@ void main() {
         } else {
             #if DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_CURRENT_IRRADIANCE
                 RadianceCache cache = loadRadianceCachePlanes(address,
-                    RC_PLANE_CURRENT_0, RC_PLANE_CURRENT_1);
+                    RC_CURRENT);
                 fragColor.xyz = radianceCacheValueValid(cache)
-                    ? radianceCacheDiffuseIncident(cache, textureNormal) : vec3(0.0);
+                    ? radianceCacheDiffuseIncident(cache, textureNormal, geometryNormal, worldPos.y)
+                    : vec3(0.0);
+            #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_FILTERED_NO_SUN
+                RadianceCache cache = loadRadianceCachePlanes(address, RC_FILTERED);
+                fragColor.xyz = radianceCacheValueValid(cache)
+                    ? rcIndirectIncident(cache.moments, textureNormal) : vec3(0.0);
             #elif DEBUG_VIEW == DEBUG_VIEW_RADIANCE_CACHE_HISTORY_SAMPLE_COUNT
                 RadianceCache cache = loadRadianceCachePlanes(address,
-                    RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+                    RC_FILTERED);
                 fragColor.xyz = jetColormap(clamp(cache.nEff
                     / max(float(RADIANCE_CACHE_FILTER_MAX_HIST), 1.0), 0.0, 1.0));
             #else
                 RadianceCache cache = loadRadianceCachePlanes(address,
-                    RC_PLANE_FILTERED_0, RC_PLANE_FILTERED_1);
+                    RC_FILTERED);
                 fragColor.xyz = radianceCacheValueValid(cache)
-                    ? radianceCacheDiffuseIncident(cache, textureNormal) : vec3(0.0);
+                    ? radianceCacheDiffuseIncident(cache, textureNormal, geometryNormal, worldPos.y)
+                    : vec3(0.0);
             #endif
         }
     }

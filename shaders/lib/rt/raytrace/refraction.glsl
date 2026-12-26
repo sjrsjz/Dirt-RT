@@ -20,6 +20,7 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
     result.endpointDiffuseAlbedo = vec3(0.0);
     result.endpointRoughness = 1.0;
     result.endpointLight = vec3(0.0);
+    result.endpointMedium = 0;
     result.transmittance = vec3(1.0);
     result.aerialRadiance = vec3(0.0);
     result.endpointValid = false;
@@ -42,8 +43,9 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
 
     for (int i = 0; i < MAX_REFRACTIVE_BOUNCES; i++) {
         result.refrDir = rd_chain;
-        float offsetSign = inside_chain ? -1.0 : 1.0;
-        vec3 rayOrigin = ro_chain + departN * offsetSign * 0.00025;
+        // departN is faceforwarded against the incoming ray, so crossing
+        // through the interface always advances along -departN.
+        vec3 rayOrigin = ro_chain - departN * 0.00025;
         SurfaceRayPayload hit = traceSurfaceRay(rayOrigin, rd_chain);
         float t_next = hit.distance;
 
@@ -92,6 +94,7 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
                 * (1.0 - clamp(hitSurf.S.y, 0.0, 1.0));
             result.endpointRoughness = hitSurf.R.x;
             result.endpointLight = max(hitSurf.light, vec3(0.0));
+            result.endpointMedium = mediumBlockID;
             result.endpointValid = true;
             break;
         }
@@ -105,11 +108,14 @@ PSRResult tracePSRChain(vec3 ro, vec3 rd, vec3 geometryNormal,
         float n_to = inside_chain
             ? 1.0 : transportIorFromBlock(hitBlockID);
         float interfaceEta = n_from / n_to;
-        vec3 next_refract = refract(rd_chain, hitGeomN, interfaceEta);
+        vec3 hitShadeN = hitMat.macroNormal;
+        vec3 next_refract = refract(rd_chain, hitShadeN, interfaceEta);
 
         if (dot(next_refract, next_refract) <= 0.0) break;
+        if (dot(next_refract, hitGeomN) >= 0.0)
+            next_refract = reflect(next_refract, hitGeomN);
 
-        float interfaceFresnel = clamp(fresnel(-rd_chain, hitGeomN,
+        float interfaceFresnel = clamp(fresnel(-rd_chain, hitShadeN,
             interfaceEta), 0.0, 1.0);
         vec3 interfaceColor = evaluateTransmissionAlbedo(hitSurf)
             * clamp(hitSurf.S.y, 0.0, 1.0);

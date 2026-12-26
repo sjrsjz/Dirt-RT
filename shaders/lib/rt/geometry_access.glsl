@@ -1,7 +1,13 @@
 #ifndef DIRT_RT_GEOMETRY_ACCESS_GLSL
 #define DIRT_RT_GEOMETRY_ACCESS_GLSL
 
+#include "/lib/settings.glsl"
 #include "/lib/rt/data.glsl"
+
+#if defined(VULKANITE_DH) && RT_DH
+#define DIRT_RT_DH
+#include "/lib/rt/vulkanite/distant_horizons.glsl"
+#endif
 #include "/lib/rt/payload_pack.glsl"
 
 layout(std430, set = 1, binding = 0) readonly buffer Quads {

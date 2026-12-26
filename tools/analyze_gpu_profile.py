@@ -38,7 +38,7 @@ SPATIAL_FILTER_SOURCES = ['denoiser/passes/spatial_pass.glsl',
 GROUPS = {
     **{f'ray{n}_{role}': {'labels': [f'ray{n}'], 'sources': []}
        for n, role in enumerate(('primary', 'diffuse', 'reflection', 'refraction',
-                                 'cache_allocation', 'cache_update', 'fog_shadow'))},
+                                 'cache_allocation', 'cache_update', 'fog_shadow', 'primary_di'))},
     'moment_guide_prepare': {'passes': [50],
                              'sources': ['denoiser/passes/prepare.glsl']},
     'moment_probe_reduce': {'passes': [51, 67],

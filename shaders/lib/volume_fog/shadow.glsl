@@ -15,6 +15,8 @@ const float FOG_SHADOW_WARP_SCALE = 6.0;
 const float FOG_SHADOW_SNAP_STEP = 2.0;
 const float FOG_SHADOW_SNAP_HYSTERESIS = 3.0;
 const float FOG_SHADOW_NEAR = 384.0;
+// Leave one block between the last fog sample and the sunward ray origins.
+const float FOG_SUNWARD_LIMIT = FOG_SHADOW_NEAR - 1.0;
 const float FOG_SHADOW_TRACE_LENGTH = FOG_SHADOW_NEAR + VOLUMETRIC_FOG_DISTANCE + 1.0;
 const uint FOG_SHADOW_READY = 0x53465348u;
 
@@ -92,13 +94,16 @@ void fogComputeStableShadowWarp(vec2 solarCamera, out vec2 warpCenter,
     warpY = axisWarp;
 }
 
-// Test whether the orthographic light column crosses the camera's local
-// fog domain. Expand it by the non-uniform texel's footprint margin.
+// Behind the camera's sun plane the fog ends on the original hemisphere.
+// Towards the sun the same columns cover a cylinder up to the view limit.
+// Expand both radii by the warped texel footprint for conservative culling.
 bool fogShadowColumnInView(vec3 relativeOrigin, vec3 sun, float margin) {
     float radius = VOLUMETRIC_FOG_DISTANCE + margin;
-    float axialRangeSquared = radius * radius - dot(relativeOrigin, relativeOrigin);
-    if (axialRangeSquared <= 0.0) return false;
-    float axialRange = sqrt(axialRangeSquared);
+    float radialSquared = dot(relativeOrigin, relativeOrigin);
+    if (radialSquared >= radius * radius) return false;
+    float axialMin = -sqrt(max(radius * radius - radialSquared, 0.0));
+    float outerRadius = FOG_SUNWARD_LIMIT + margin;
+    float axialMax = sqrt(max(outerRadius * outerRadius - radialSquared, 0.0));
 
     mat4 rows = transpose(rtViewProjection);
     vec3 clipW = rows[3].xyz;
@@ -111,10 +116,10 @@ bool fogShadowColumnInView(vec3 relativeOrigin, vec3 sun, float margin) {
     bvec4 parallel = lessThanEqual(abs(rate), vec4(1e-7));
     if (any(lessThan(mix(vec4(0.0), slack, parallel), vec4(-1e-4)))) return false;
     vec4 ends = slack / mix(rate, vec4(1.0), parallel);
-    vec4 enter = mix(vec4(-axialRange), ends, lessThan(rate, vec4(-1e-7)));
-    vec4 exitAt = mix(vec4(axialRange), ends, greaterThan(rate, vec4(1e-7)));
-    float first = max(-axialRange, max(max(enter.x, enter.y), max(enter.z, enter.w)));
-    float last = min(axialRange, min(min(exitAt.x, exitAt.y), min(exitAt.z, exitAt.w)));
+    vec4 enter = mix(vec4(axialMin), ends, lessThan(rate, vec4(-1e-7)));
+    vec4 exitAt = mix(vec4(axialMax), ends, greaterThan(rate, vec4(1e-7)));
+    float first = max(axialMin, max(max(enter.x, enter.y), max(enter.z, enter.w)));
+    float last = min(axialMax, min(min(exitAt.x, exitAt.y), min(exitAt.z, exitAt.w)));
     return first <= last;
 }
 

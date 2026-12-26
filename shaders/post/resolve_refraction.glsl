@@ -25,6 +25,8 @@ vec3 resolvePSRRefraction(PSRResolveData psr, MaxEntEncoding currentDiffuse,
         return psr.aerialRadiance + psr.transmittance * max(sky, vec3(0.0));
     }
     if (!psr.endpointValid) return psr.aerialRadiance;
+    if (psr.endpointShaded)
+        return psr.aerialRadiance + psr.transmittance * psr.surfaceLight;
 
     MaxEntEncoding incident = currentDiffuse;
     if (psr.screenCandidate) {

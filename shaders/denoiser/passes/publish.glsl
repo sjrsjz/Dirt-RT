@@ -37,14 +37,13 @@ void main() {
         filtered.q > 0.0 ? virtualDistance : 0.0, float(filtered.q > 0.0));
 #if DEBUG_VIEW == DEBUG_VIEW_SPECULAR_FILTERED_MONTE_CARLO_VARIANCE
     debugWriteSpecularFilteredMonteCarloStandardDeviation(p,
-        filtered.q > 0.0 ? sqrt(momentGateVariance(filtered).x) : -1.0);
+        filtered.q > 0.0 ? filtered.q * sqrt(momentGatePopulation(filtered, 1.8594836).x) : -1.0);
 #endif
 #else
     writeDiffuseDenoisedCurrentRaw(p, words);
-    diffuseBuffer.data[addr(DIF_N_SWAP, p)] = words;
 #if DEBUG_VIEW == DEBUG_VIEW_DIFFUSE_FILTERED_MONTE_CARLO_VARIANCE
     debugWriteDiffuseFilteredMonteCarloStandardDeviation(p,
-        filtered.q > 0.0 ? sqrt(momentGateVariance(filtered).x) : -1.0);
+        filtered.q > 0.0 ? filtered.q * sqrt(momentGatePopulation(filtered, 1.8594836).x) : -1.0);
 #endif
 #endif
 }

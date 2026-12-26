@@ -119,11 +119,8 @@ void loadPrimarySurfaceGBuffer(uvec2 xy, vec3 ro, vec3 primaryRay,
     #endif
 }
 
-void writeDiffuseOutput(uvec2 xy, vec3 direction, vec3 L_indirect,
-    MaxEntEncoding direct) {
+void writeDiffuseOutput(uvec2 xy, vec3 direction, vec3 L_indirect) {
     MaxEntEncoding combinedMaxEnt = radiance_to_maxent(clamp(L_indirect, 0.0, GI_CLAMP_MAX), direction);
-    combinedMaxEnt.CoCg += direct.CoCg;
-    combinedMaxEnt.maxEntY += direct.maxEntY;
     // For one sample sqrt(E[Y²]) = |Y|. Encoded luminance is nonnegative.
     writeDiffuseLightRT(xy, combinedMaxEnt,
         max(combinedMaxEnt.maxEntY.w, 0.0));
@@ -147,12 +144,10 @@ vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
 }
 
 void writeReflectionOutput(uvec2 xy, vec3 direction, float hitDistance,
-        vec3 indirectContribution, SpecularMaxEnt directSignal,
+        vec3 indirectContribution,
         vec3 firstQLiResponse, uint virtualNormal) {
     vec3 incident = recoverFirstBounceIncidentMeasure(indirectContribution, firstQLiResponse);
     SpecularMaxEnt signal = specularMaxEntFromRgbDirection(incident, direction);
-    signal.maxEntY += directSignal.maxEntY;
-    signal.CoCg += directSignal.CoCg;
     writeReflMaxEntSample(xy, signal, hitDistance, direction, virtualNormal);
 }
 
@@ -168,6 +163,8 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
     outputData.pathRoughness = 0.0;
     outputData.transmittance = vec3(1.0);
     outputData.surfaceLight = vec3(0.0);
+    outputData.endpointMedium = 0;
+    outputData.endpointShaded = false;
     outputData.aerialRadiance = vec3(0.0);
     outputData.endpointValid = false;
     outputData.environment = false;
@@ -181,16 +178,18 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
         float surfaceIor = transportIorFromMaterial(surf);
         float nI = wasInside ? surfaceIor : 1.0;
         float nO = wasInside ? 1.0 : surfaceIor;
-        vec3 chainDirection = refract(fb.rd_i, fb.geometry_n, nI / nO);
+        float firstEta = nI / nO;
+        vec3 chainDirection = refract(fb.rd_i, fb.macro_n, firstEta);
         if (dot(chainDirection, chainDirection) > 0.0) {
+            if (dot(chainDirection, fb.geometry_n) >= 0.0)
+                chainDirection = reflect(chainDirection, fb.geometry_n);
             rtCurrentConeWidth = max(fb.t, 0.0) * rtCurrentConeSpread;
             int firstMediumBlockID = transportBlockFromMaterial(surf);
             PSRResult psr = tracePSRChain(fb.p, chainDirection,
                 fb.geometry_n, surf.R.x, wasInside,
                 firstMediumBlockID, surf.Cd,
                 transportExtinctionWeightFromMaterial(surf), 0);
-            float firstEta = nI / nO;
-            float firstFresnel = clamp(fresnel(-fb.rd_i, fb.geometry_n,
+            float firstFresnel = clamp(fresnel(-fb.rd_i, fb.macro_n,
                 firstEta), 0.0, 1.0);
             float firstTransmission = (1.0 - firstFresnel) * firstEta * firstEta;
             outputData.endpointRelative = psr.endpoint - ro;
@@ -202,6 +201,11 @@ void TraceRefractionPSR(uvec2 xy, vec3 ro, vec3 primaryRay) {
             outputData.pathRoughness = psr.pathRoughness;
             outputData.transmittance = psr.transmittance * firstTransmission;
             outputData.surfaceLight = psr.endpointLight;
+            outputData.endpointMedium = psr.endpointMedium;
+            // A refracted view from below water can expose air-side geometry
+            // that neither the straight background nor reflection can see.
+            if (firstMediumBlockID == BLOCK_WATER && psr.endpointValid && psr.endpointMedium == 0)
+                markRadianceCacheGeometryHit(xy, psr.endpoint, psr.endpointGeometryNormal);
             outputData.aerialRadiance = psr.aerialRadiance * firstTransmission;
             outputData.endpointValid = psr.endpointValid;
             outputData.environment = psr.environment;
