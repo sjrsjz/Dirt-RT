@@ -58,7 +58,8 @@ void main() {
     MomentState old = momentRead(reflectBuffer.data[addr(SPEC_N_LIGHT, pixel)]);
     uvec4 guide = reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, pixel)];
     vec2 reprojection = uintBitsToFloat(guide.xw);
-    float hitDistance = unpackHalf2x16(guide.y).x;
+    float currentInvHit = unpackHalf2x16(guide.y).x;
+    float historyInvHit = unpackHalf2x16(guide.z).y;
 #else
     float distance = uintBitsToFloat(diffuseBuffer.data[addr(DIF_N_SURFACE, pixel)].w);
     MomentState current = distance >= 0.0 && !isinf(distance)
@@ -88,10 +89,17 @@ void main() {
     imageStore(colorimg5, p, words);
     if (valid) {
         MaxEntGeometry geometry = maxentLoadGeometry(pixel);
+        float resolvedInvHit = currentInvHit;
+        if (alpha < 1.0 && specularInvHitValid(historyInvHit)) {
+            resolvedInvHit = specularInvHitValid(currentInvHit)
+                ? mix(historyInvHit, currentInvHit, alpha)
+                : historyInvHit;
+        }
         writeMomentSpecularTemporalHistory(pixel, words, geometry.position,
             geometry.normal, specularHistoryMaterialSignature(geometry.materialID),
-            hitDistance, geometry.roughness);
-        debugWriteSpecularTemporalState(pixel, words.xyz, hitDistance, 1.0 - alpha);
+            resolvedInvHit, geometry.roughness);
+        debugWriteSpecularTemporalState(pixel, words.xyz,
+            specularDecodeHitDistance(resolvedInvHit), 1.0 - alpha);
     } else {
         reflectBuffer.data[addr(SPEC_N_HISTGEO, pixel)] = uvec4(0u);
         reflectBuffer.data[addr(SPEC_N_HISTLIGHT, pixel)] = uvec4(0u);

@@ -143,12 +143,12 @@ vec3 recoverFirstBounceIncidentMeasure(vec3 pathContribution,
     return clamp(incident, vec3(0.0), vec3(32000));
 }
 
-void writeReflectionOutput(uvec2 xy, vec3 direction, float hitDistance,
+void writeReflectionOutput(uvec2 xy, vec3 direction, float invHit,
         vec3 indirectContribution,
         vec3 firstQLiResponse, uint virtualNormal) {
     vec3 incident = recoverFirstBounceIncidentMeasure(indirectContribution, firstQLiResponse);
     SpecularMaxEnt signal = specularMaxEntFromRgbDirection(incident, direction);
-    writeReflMaxEntSample(xy, signal, hitDistance, direction, virtualNormal);
+    writeReflMaxEntSample(xy, signal, invHit, direction, virtualNormal);
 }
 
 #if defined(FIRST_LOBE_REFRACTION)

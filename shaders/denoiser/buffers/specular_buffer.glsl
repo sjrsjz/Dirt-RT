@@ -19,6 +19,34 @@
 #define SPEC_N_MOMENT_REPROJECTION 4u
 #define SPEC_N_PREPARED_SURFACE_DENOISED 4u
 
+// Inverse hit distance representation u = 1 / (d + d0):
+//   u < 0.0  : invalid / no reflection ray traced
+//   u == 0.0 : environment / sky hit (d -> infinity)
+//   u > 0.0  : finite geometry hit at d = max(1/u - d0, 0)
+const float SPECULAR_INV_HIT_OFFSET = 0.25;
+const float SPECULAR_INV_HIT_SKY_THRESHOLD =
+    1.0 / (min(VPROJDIST_SKY, 65504.0) * 0.99 + SPECULAR_INV_HIT_OFFSET);
+
+bool specularInvHitValid(float invHit) {
+    return invHit >= 0.0 && !isnan(invHit) && !isinf(invHit);
+}
+
+bool specularInvHitEnvironment(float invHit) {
+    return invHit >= 0.0 && invHit <= SPECULAR_INV_HIT_SKY_THRESHOLD;
+}
+
+float specularEncodeInvHit(float hitDistance) {
+    if (!(hitDistance > 0.0) || isinf(hitDistance)) return -1.0;
+    if (hitDistance >= min(VPROJDIST_SKY, 65504.0) * 0.99) return 0.0;
+    return 1.0 / (hitDistance + SPECULAR_INV_HIT_OFFSET);
+}
+
+float specularDecodeHitDistance(float invHit) {
+    if (!specularInvHitValid(invHit)) return 0.0;
+    if (invHit <= SPECULAR_INV_HIT_SKY_THRESHOLD) return VPROJDIST_SKY;
+    return max(1.0 / invHit - SPECULAR_INV_HIT_OFFSET, 0.0);
+}
+
 // The four-parameter MaxEnt state stores the energy-weighted first directional moment in xyz and
 // total luminance energy in w. CoCg is deliberately scalar/angularly shared.
 struct SpecularMaxEnt {
@@ -39,7 +67,7 @@ uint packMaxEntHistoryNormalMaterial(vec3 n, uint materialID) {
     if (n.z < 0.0)
         p = (1.0 - abs(p.yx)) * mix(vec2(-1.0), vec2(1.0),
             greaterThanEqual(p, vec2(0.0)));
-    uint oct8 = packUnorm4x8(vec4(p * 0.5 + 0.5, 0.0, 0.0)) & 0xffffu;
+    uint oct8 = packSnorm4x8(vec4(p, 0.0, 0.0)) & 0xffffu;
     return oct8 | ((materialID & 0xffffu) << 16u);
 }
 
@@ -66,7 +94,7 @@ vec3 unpackSpecularVirtualNormal(uint word) {
 
 void unpackMaxEntHistoryNormalMaterial(uint word, out vec3 n,
         out uint materialID) {
-    vec2 f = unpackUnorm4x8(word & 0xffffu).xy * 2.0 - 1.0;
+    vec2 f = unpackSnorm4x8(word & 0xffffu).xy;
     n = vec3(f, 1.0 - abs(f.x) - abs(f.y));
     if (n.z < 0.0)
         n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1.0), vec2(1.0),
@@ -150,19 +178,21 @@ void writeReflMaxEnt(uvec2 xy, SpecularMaxEnt signal,
 }
 
 void writeReflMaxEntSample(uvec2 xy, SpecularMaxEnt signal,
-        float hitDistance, vec3 sampledDirection, uint virtualNormal) {
+        float invHit, vec3 sampledDirection, uint virtualNormal) {
     uvec3 p = packSpecularMaxEnt(signal);
-    uint metadata = packHalf2x16(vec2(clamp(hitDistance, 0.0, 65504.0), 0.0))
+    float encoded = (isnan(invHit) || isinf(invHit) || invHit < 0.0)
+        ? -1.0 : clamp(invHit, 0.0, 1.0 / SPECULAR_INV_HIT_OFFSET);
+    uint metadata = (packHalf2x16(vec2(encoded, 0.0)) & 0xffffu)
         | (virtualNormal << 16u);
     reflectBuffer.data[addr(SPEC_N_LIGHT, xy)] = uvec4(p, metadata);
     debugWriteReflectionSampleDirection(xy, sampledDirection);
 }
 
 void readReflMaxEntSample(uvec2 xy, out SpecularMaxEnt signal,
-        out float hitDistance, out uint virtualNormal) {
+        out float invHit, out uint virtualNormal) {
     uvec4 words = reflectBuffer.data[addr(SPEC_N_LIGHT, xy)];
     signal = unpackSpecularMaxEnt(words.xyz);
-    hitDistance = max(unpackHalf2x16(words.w & 0xffffu).x, 0.0);
+    invHit = unpackHalf2x16(words.w & 0xffffu).x;
     virtualNormal = words.w >> 16u;
 }
 
@@ -175,11 +205,11 @@ void readReflMaxEnt(uvec2 xy, out SpecularMaxEnt signal,
     debugWeight = hd.y;
 }
 
-// N1: primary surface geometry plus FP16 hit distance and roughness.
+// N1: primary surface geometry plus FP16 inverse hit distance and roughness.
 // N2: raw temporal moments. N3: complete filtered moments for the next
 // frame's response detector and path guide.
 void writeMomentSpecularTemporalHistory(uvec2 xy, uvec4 words,
-        vec3 position, vec3 normal, uint material, float hit, float roughness) {
+        vec3 position, vec3 normal, uint material, float invHit, float roughness) {
     if (words.w == 0u) {
         reflectBuffer.data[addr(SPEC_N_HISTGEO, xy)] = uvec4(0u);
         reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)] = uvec4(0u);
@@ -187,9 +217,11 @@ void writeMomentSpecularTemporalHistory(uvec2 xy, uvec4 words,
     }
     float distance = length(position);
     vec3 direction = distance > 1e-8 ? position / distance : vec3(0.0, 0.0, -1.0);
+    float encodedInvHit = specularInvHitValid(invHit)
+        ? clamp(invHit, 0.0, 1.0 / SPECULAR_INV_HIT_OFFSET) : -1.0;
     reflectBuffer.data[addr(SPEC_N_HISTGEO, xy)] = uvec4(floatBitsToUint(distance),
         encodeNormalU(direction), packMaxEntHistoryNormalMaterial(normal, material),
-        pack2HalfClampedU(max(hit, 0.0), clamp(roughness, 0.0, 1.0)));
+        pack2HalfClampedU(encodedInvHit, clamp(roughness, 0.0, 1.0)));
     reflectBuffer.data[addr(SPEC_N_HISTLIGHT, xy)] = words;
 }
 

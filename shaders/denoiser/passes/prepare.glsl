@@ -3,6 +3,7 @@
 #include "/lib/buffers/buffer_io.glsl"
 #include "/denoiser/core/geometry.glsl"
 #include "/denoiser/core/specular_guide.glsl"
+#include "/lib/pbr/ggx.glsl"
 
 layout(local_size_x = 32, local_size_y = 8) in;
 layout(r32f) uniform writeonly image2D momentDiffuseDepth;
@@ -19,6 +20,7 @@ shared float tileCoord[guideTileHeight][guideTileWidth];
 shared float tileDeficit[guideTileHeight][guideTileWidth];
 shared float tileRoughness[guideTileHeight][guideTileWidth];
 shared uint tileAxis[guideTileHeight][guideTileWidth];
+shared float tileInvHit[guideTileHeight][guideTileWidth];
 
 struct SpecularGuideSample {
     vec3 axis;
@@ -27,12 +29,8 @@ struct SpecularGuideSample {
     float coordinate;
     float roughness;
     float viewCosine;
+    float invHit;
 };
-
-vec3 momentDominantDirection(vec3 normal, vec3 ray, float roughness) {
-    float factor = momentDominantFactor(clamp(abs(dot(normal, ray)), 0.0, 1.0), roughness);
-    return normalize(mix(normal, reflect(ray, normal), factor));
-}
 
 float momentGgxDeficit(float roughness) {
     float a = roughness * roughness;
@@ -72,7 +70,7 @@ float momentGgxRoughness(float deficit) {
 }
 
 SpecularGuideSample loadSpecularGuideSample(ivec2 p, ivec2 size) {
-    SpecularGuideSample s = SpecularGuideSample(vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
+    SpecularGuideSample s = SpecularGuideSample(vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, -1.0);
     if (!momentInside(p, size)) return s;
     uvec4 primary = readPrimaryGeometryWords(uvec2(p));
     vec3 ray = reconstructPrimaryRay(uvec2(p));
@@ -87,6 +85,7 @@ SpecularGuideSample loadSpecularGuideSample(ivec2 p, ivec2 size) {
     s.roughness = roughness;
     s.axis = momentDominantDirection(decodeNormalU(primary.z), ray, roughness);
     s.deficit = momentGgxDeficit(roughness);
+    s.invHit = unpackHalf2x16(reflectBuffer.data[addr(SPEC_N_LIGHT, uvec2(p))].w & 0xffffu).x;
     return s;
 }
 
@@ -96,6 +95,7 @@ void storeSpecularTile(ivec2 slot, SpecularGuideSample s) {
         tileDeficit[slot.y][slot.x] = s.deficit;
         tileRoughness[slot.y][slot.x] = s.roughness;
         tileAxis[slot.y][slot.x] = encodeNormalU(s.axis);
+        tileInvHit[slot.y][slot.x] = s.invHit;
     }
 }
 
@@ -118,6 +118,12 @@ uvec4 filterSpecularGuide(ivec2 p, ivec2 size, ivec2 tile, SpecularGuideSample c
     float mass = 1.0, axisMass = 1.0 - center.deficit;
     vec3 axisDelta = vec3(0.0);
     float deficitDelta = 0.0, axisSecond = 0.0;
+    bool deltaMirror = roughness <= sqrt(SPECULAR_DELTA_ALPHA);
+    bool centerInvHitValid = specularInvHitValid(center.invHit);
+    float invHitSum = centerInvHitValid ? center.invHit : 0.0;
+    float invHitMass = centerInvHitValid ? 1.0 : 0.0;
+    float invHitSigma = mix(0.5, 1.8, clamp(roughness * (1.0 / 0.35), 0.0, 1.0));
+    float invHitSpatialScale = 0.5 / (invHitSigma * invHitSigma);
     for (int j = -guideRadius; j <= guideRadius; ++j) {
         for (int i = -guideRadius; i <= guideRadius; ++i) {
             if (i == 0 && j == 0) continue;
@@ -131,7 +137,9 @@ uvec4 filterSpecularGuide(ivec2 p, ivec2 size, ivec2 tile, SpecularGuideSample c
             float edges = smoothstep(0.5, 0.8660254, dot(axis, sAxis))
                 * (1.0 - smoothstep(0.5, 0.75, deltaRoughness));
             float residual = abs(sCoord - coordinate - dot(slope, vec2(i, j)));
-            float w = edges * exp(-0.5 * float(i*i+j*j) - min(residual * invTolerance, 80.0));
+            float geomWeight = edges * exp(-min(residual * invTolerance, 80.0));
+            float r2 = float(i * i + j * j);
+            float w = geomWeight * exp(-0.5 * r2);
             float wa = w * (1.0 - sDeficit);
             vec3 delta = sAxis - axis;
             axisDelta += wa * delta;
@@ -139,6 +147,14 @@ uvec4 filterSpecularGuide(ivec2 p, ivec2 size, ivec2 tile, SpecularGuideSample c
             axisMass += wa;
             deficitDelta += w * (sDeficit - center.deficit);
             mass += w;
+            if (!deltaMirror) {
+                float sInvHit = tileInvHit[tile.y + j][tile.x + i];
+                if (specularInvHitValid(sInvHit)) {
+                    float wh = geomWeight * exp(-invHitSpatialScale * r2);
+                    invHitSum += wh * sInvHit;
+                    invHitMass += wh;
+                }
+            }
         }
     }
 
@@ -156,8 +172,10 @@ uvec4 filterSpecularGuide(ivec2 p, ivec2 size, ivec2 tile, SpecularGuideSample c
             / (1.0 + 2.0 * exp(-0.5) + 2.0 * exp(-2.0));
         scatter = sqrt(max(trace - 2.0 * gaussianVariance * momentViewAngularVariance(p, size), 0.0));
     }
+    float filteredInvHit = deltaMirror ? center.invHit
+        : (invHitMass > 0.0 ? invHitSum / invHitMass : -1.0);
     return uvec4(floatBitsToUint(center.depth), encodeNormalU(axis),
-        momentPackRoughness(roughness, scatter), 0u);
+        momentPackRoughness(roughness, scatter), floatBitsToUint(filteredInvHit));
 }
 
 void main() {

@@ -38,6 +38,11 @@ float momentDominantFactor(float noV, float roughness) {
     return clamp(pow(1.0 - noV, 10.8649) * (1.0 - a) + a, 0.0, 1.0);
 }
 
+vec3 momentDominantDirection(vec3 normal, vec3 ray, float roughness) {
+    float factor = momentDominantFactor(clamp(abs(dot(normal, ray)), 0.0, 1.0), roughness);
+    return normalize(mix(normal, reflect(ray, normal), factor));
+}
+
 struct MomentProbeGuide {
     ivec2 representative;
     float depth;

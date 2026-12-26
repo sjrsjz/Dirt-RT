@@ -2,6 +2,7 @@
 #include "/denoiser/history/reprojection_confidence.glsl"
 #include "/denoiser/core/state.glsl"
 #include "/denoiser/core/geometry.glsl"
+#include "/denoiser/core/specular_guide.glsl"
 #include "/lib/pbr/ggx.glsl"
 #if defined(MOMENT_FAST_RESPONSE) && MOMENT_SPECULAR_PROBE_MODE != 0
 #include "/denoiser/core/probe.glsl"
@@ -9,13 +10,14 @@ layout(rgba32ui) uniform writeonly uimage2D colorimg5;
 #endif
 
 layout(local_size_x = 16, local_size_y = 16) in;
+uniform usampler2D colortex3;
 layout(rgba32ui) uniform writeonly uimage2D colorimg6;
 
 struct MomentReflectionHistory {
     MomentState raw;
     MomentState filtered;
     float coverage;
-    float hit;
+    float invHit;
     float roughness;
     float compatibility;
 };
@@ -26,7 +28,7 @@ struct MomentReflectionMapping {
 };
 
 MomentReflectionHistory momentEmptyReflectionHistory() {
-    return MomentReflectionHistory(momentEmpty(), momentEmpty(), 0.0, 0.0, 1.0, 1.0);
+    return MomentReflectionHistory(momentEmpty(), momentEmpty(), 0.0, -1.0, 1.0, 1.0);
 }
 
 bool momentReflectionFootprint(uvec2 p, vec3 position) {
@@ -37,23 +39,21 @@ bool momentReflectionFootprint(uvec2 p, vec3 position) {
         vec2(MAXENT_SPECULAR_TEMPORAL_REPROJECTION_RADIUS + 1e-5)));
 }
 
-bool momentEnvironmentHit(float t) {
-    return t >= min(VPROJDIST_SKY, 65504.0) * 0.99;
-}
-
 bool momentDeltaReflection(float roughness) {
     return roughness <= sqrt(SPECULAR_DELTA_ALPHA);
 }
 
 MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
-        MaxEntGeometry center, vec3 cameraDelta, float hit, bool virtualMotion,
-        float materialRoughness, vec3 previousVirtualPoint, vec3 virtualNormal) {
+        MaxEntGeometry center, vec3 tapRay, vec3 centerAxis,
+        float centerVar, float pixelVariance, vec3 cameraDelta, float invHit,
+        bool virtualMotion, float materialRoughness, vec3 previousVirtualPoint,
+        vec3 virtualNormal) {
     if (!all(greaterThanEqual(uv, vec2(0.0))) || !all(lessThanEqual(uv, vec2(1.0))))
         return momentEmptyReflectionHistory();
     bool checkVirtual = virtualMotion && MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION != 0;
-    if (checkVirtual && hit <= 0.0) return momentEmptyReflectionHistory();
+    if (checkVirtual && !specularInvHitValid(invHit)) return momentEmptyReflectionHistory();
     bool mirror = checkVirtual && momentDeltaReflection(center.roughness);
-    bool environment = momentEnvironmentHit(hit);
+    bool environment = specularInvHitEnvironment(invHit);
     float targetVirtualDepth = dot(previousVirtualPoint, virtualNormal);
 
     vec2 position = uv * vec2(resolution_global) - 0.5;
@@ -68,7 +68,7 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
     float depthThreshold = MAXENT_SPECULAR_TEMPORAL_DISOCCLUSION_THRESHOLD
         * max(center.distance, 1.0);
     MomentSum raw = momentBeginSum(), filtered = momentBeginSum();
-    float hitMass = 0.0, roughnessMass = 0.0, compatibilityMass = 0.0;
+    float invHitMass = 0.0, invHitWeight = 0.0, roughnessMass = 0.0, compatibilityMass = 0.0;
 
     for (int i = 0; i < 4; ++i) {
         ivec2 offset = ivec2(i & 1, i >> 1), t = base + offset;
@@ -92,8 +92,17 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
 
         vec2 tracking = unpackHalf2x16(geometry.w);
         if (any(isnan(tracking)) || any(isinf(tracking))) continue;
-        if (checkVirtual && (tracking.x <= 0.0
-                || momentEnvironmentHit(tracking.x) != environment)) continue;
+        bool tapInvHitValid = specularInvHitValid(tracking.x);
+        if (checkVirtual && (!tapInvHitValid
+                || (mirror && specularInvHitEnvironment(tracking.x) != environment))) continue;
+        // Evaluate tap lobe under tapRay (current ray for virtual motion, previous
+        // ray at center.position for surface motion) so bilinear neighbor parallax
+        // under stationary TAA jitter never falsely penalizes history taps.
+        vec3 tapAxis = momentDominantDirection(normal, tapRay, tracking.y);
+        float tapVar = momentSpecularLobeVariance(tracking.y, pixelVariance);
+        float lobeOverlap = momentSpecularLobeOverlap(centerAxis, centerVar, tapAxis, tapVar);
+        w *= lobeOverlap;
+        if (w <= 1e-8) continue;
         if (mirror) {
             if (!momentDeltaReflection(tracking.y)) continue;
             if (!environment) {
@@ -101,10 +110,11 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
                 // have very different radial hit distances on this plane.
                 float planeCosine = dot(previousRay, virtualNormal);
                 if ((targetVirtualDepth - distance * planeCosine) * planeCosine <= 0.0) continue;
-                float tapDepth = (distance + tracking.x) * planeCosine;
+                float tapHit = specularDecodeHitDistance(tracking.x);
+                float tapDepth = (distance + tapHit) * planeCosine;
                 float depthScale = max(abs(tapDepth), abs(targetVirtualDepth));
                 float error = abs(tapDepth - targetVirtualDepth);
-                // Allow for the ray origin bias and FP16 hit-distance rounding.
+                // Allow for the ray origin bias and FP16 inverse-hit rounding.
                 float tolerance = 0.002 + 0.002 * depthScale;
                 w *= 1.0 - smoothstep(tolerance, tolerance + 0.05 * depthScale, error);
                 if (w <= 1e-8) continue;
@@ -123,7 +133,10 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
             compatibility = exp(-MOMENT_ROUGHNESS_GATE * abs(materialRoughness - tracking.y));
 #endif
         momentAdd(raw, r, w);
-        hitMass += w * tracking.x;
+        if (tapInvHitValid) {
+            invHitMass += w * tracking.x;
+            invHitWeight += w;
+        }
         roughnessMass += w * tracking.y;
         compatibilityMass += w * compatibility;
     }
@@ -131,13 +144,14 @@ MomentReflectionHistory momentGatherReflection(vec2 uv, uvec2 pixel,
     if (raw.mass <= 1e-6 || (checkVirtual && !mirror && raw.mass < 0.999))
         return momentEmptyReflectionHistory();
     float inverse = 1.0 / raw.mass;
+    float resolvedInvHit = invHitWeight > 1e-6 ? invHitMass / invHitWeight : -1.0;
     return MomentReflectionHistory(momentAverage(raw), momentAverage(filtered),
-        min(raw.mass, 1.0), hitMass * inverse, roughnessMass * inverse,
+        min(raw.mass, 1.0), resolvedInvHit, roughnessMass * inverse,
         clamp(compatibilityMass * inverse, 0.0, 1.0));
 }
 
 MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry center,
-        float hit, uint packedVirtualNormal, out MomentReflectionMapping mapping) {
+        float invHit, uint packedVirtualNormal, out MomentReflectionMapping mapping) {
     mapping = MomentReflectionMapping(vec4(-2.0), mat2(0.0));
     vec3 motion;
     float valid;
@@ -146,17 +160,28 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
 
     vec3 cameraDelta = camPos - prevRaytracingCamPos - motion;
     vec3 ray = maxentSafeNormalize(center.position, vec3(0.0, 0.0, -1.0));
-    // Match the FP16 perceptual roughness in each donor's tracking packet.
+    // Match the FP16 perceptual roughness, SNORM8 history normal, and UNORM16
+    // history ray lattices so stationary surfaces stay bit-exact at r = 0.
     float materialRoughness = unpackHalf2x16(pack2HalfClampedU(0.0, center.roughness)).y;
+    vec3 matchedNormal;
+    uint unusedMaterial;
+    unpackMaxEntHistoryNormalMaterial(packMaxEntHistoryNormalMaterial(center.normal, 0u),
+        matchedNormal, unusedMaterial);
+    vec3 matchedRay = decodeNormalU(encodeNormalU(ray));
+    float pixelVariance = momentViewAngularVariance(ivec2(pixel), ivec2(resolution_global));
+    vec3 centerAxis = momentDominantDirection(matchedNormal, matchedRay, materialRoughness);
+    float centerVar = momentSpecularLobeVariance(materialRoughness, pixelVariance);
+    float hit = specularDecodeHitDistance(invHit);
     if (momentDeltaReflection(center.roughness)) {
-        bool environment = momentEnvironmentHit(hit);
+        bool environment = specularInvHitEnvironment(invHit);
         vec3 virtualPoint = ray * (center.distance + hit) + cameraDelta;
         vec4 previousTarget = environment ? vec4(ray, 0.0) : vec4(virtualPoint, 1.0);
         vec3 virtualNormal = packedVirtualNormal != 0u ? unpackSpecularVirtualNormal(packedVirtualNormal)
             : maxentSafeNormalize(virtualPoint, ray);
         vec2 uv = maxentProjectPrevious(previousTarget);
         MomentReflectionHistory history = momentGatherReflection(uv, pixel,
-            center, cameraDelta, hit, true, materialRoughness, virtualPoint, virtualNormal);
+            center, matchedRay, centerAxis, centerVar, pixelVariance,
+            cameraDelta, invHit, true, materialRoughness, virtualPoint, virtualNormal);
         if (history.coverage > 0.0) {
             mapping.position.zw = uv * vec2(resolution_global);
             mapping.weightedQ[1] = vec2(history.raw.q, history.filtered.q);
@@ -166,58 +191,68 @@ MomentReflectionHistory momentReprojectReflection(uvec2 pixel, MaxEntGeometry ce
 
     float noV = clamp(abs(dot(center.normal, ray)), 0.0, 1.0);
     float scale = momentDominantFactor(noV, center.roughness);
+    vec3 previousCenterRay = decodeNormalU(encodeNormalU(
+        maxentSafeNormalize(center.position + cameraDelta, ray)));
     vec2 surfaceUv = maxentProjectPrevious(center.position, cameraDelta);
     MomentReflectionHistory surface = momentGatherReflection(surfaceUv, pixel,
-        center, cameraDelta, hit, false, materialRoughness, vec3(0.0), vec3(0.0));
+        center, previousCenterRay, centerAxis, centerVar, pixelVariance,
+        cameraDelta, invHit, false, materialRoughness, vec3(0.0), vec3(0.0));
     vec2 virtualUv = maxentProjectPrevious(ray * (center.distance + hit * scale), cameraDelta);
     MomentReflectionHistory virt = momentGatherReflection(virtualUv, pixel,
-        center, cameraDelta, hit, true, materialRoughness, vec3(0.0), vec3(0.0));
+        center, matchedRay, centerAxis, centerVar, pixelVariance,
+        cameraDelta, invHit, true, materialRoughness, vec3(0.0), vec3(0.0));
 
-    // Angular, hit-distance and roughness checks retain their coverage weights.
-    // Sampling density is corrected separately for the two projections.
+    // Lobe overlap is already folded into surface.coverage and virt.coverage.
+    // Optional virtual hit-distance rejection further attenuates virt when virtual parallax shifts UV.
     float virtualConfidence = 1.0;
 #if MAXENT_SPECULAR_TEMPORAL_VIRTUAL_REJECTION
+    float virtualShift = length((virtualUv - surfaceUv) * vec2(resolution_global));
+    float parallax = smoothstep(0.0, 0.25, virtualShift);
     float gloss = exp2(-200.0 * center.roughness * center.roughness);
-    float targetHit = surface.coverage > 0.0 ? mix(surface.hit, hit, gloss) : hit;
-    float hitError = abs(virt.hit - targetHit)
-        / max(center.distance + max(virt.hit, targetHit), 1e-5);
-    float hitConfidence = mix(1.0, 1.0 - clamp(20.0 * gloss * hitError, 0.0, 1.0), gloss);
-    if (virt.coverage > 0.0) {
-        vec2 trackedUv = maxentProjectPrevious(ray * (center.distance + virt.hit * scale), cameraDelta);
+    float targetInvHit = surface.coverage > 0.0 && specularInvHitValid(surface.invHit)
+        ? (specularInvHitValid(invHit) ? mix(surface.invHit, invHit, gloss) : surface.invHit)
+        : invHit;
+    float targetHit = specularDecodeHitDistance(targetInvHit);
+    float virtHit = specularDecodeHitDistance(virt.invHit);
+    float hitError = abs(virtHit - targetHit)
+        / max(center.distance + max(virtHit, targetHit), 1e-5);
+    float hitConfidence = mix(1.0, 1.0 - clamp(20.0 * gloss * hitError, 0.0, 1.0), gloss * parallax);
+    if (virt.coverage > 0.0 && specularInvHitValid(virt.invHit)) {
+        vec2 trackedUv = maxentProjectPrevious(ray * (center.distance + virtHit * scale), cameraDelta);
         float uvError = length((trackedUv - virtualUv) * vec2(resolution_global));
         float lobeTan = max(maxentSpecLobeTanHalfAngle(center.roughness, 0.6),
             0.5 / max(float(resolution_global.x), 1.0));
-        float radius = min(hit, virt.hit) * lobeTan
+        float radius = min(hit, virtHit) * lobeTan
             * float(resolution_global.y) / max(center.distance, 1e-4);
         hitConfidence *= 1.0 - smoothstep(0.0, radius + 0.25, uvError);
     }
-    virtualConfidence = (0.1 + 0.9 * exp(-8.0 * abs(virt.roughness - center.roughness)))
-        * hitConfidence;
+    virtualConfidence = hitConfidence;
 #endif
-    vec3 previousRay = maxentSafeNormalize(center.position + cameraDelta, ray);
-    float halfAngle = max(atan(maxentSpecLobeTanHalfAngle(center.roughness,
-        MAXENT_SPECULAR_TEMPORAL_LOBE_FRACTION)), 1.5 / 255.0);
-    // Chord length gives zero for identical rays even when their dot product rounds below one.
-    float angularChange = 2.0 * asin(min(0.5 * length(ray - previousRay), 1.0));
-    float surfaceConfidence = 1.0 - smoothstep(0.0, halfAngle * max(noV, 0.01), angularChange);
-    float virtualAmount = virt.coverage > 0.0 ? scale * virt.coverage
-        * min(virtualConfidence / max(surfaceConfidence, 1e-6), 1.0) : 0.0;
-    float ws = surface.coverage > 0.0 ? 1.0 - virtualAmount : 0.0;
-    float wv = virt.coverage > 0.0 ? virtualAmount : 0.0;
+    float virtEffective = virt.coverage * virtualConfidence;
+    float virtualAmount = virtEffective > 0.0
+        ? scale * min(virtEffective / max(surface.coverage, 1e-6), 1.0)
+        : 0.0;
+    float ws = (1.0 - virtualAmount) * surface.coverage;
+    float wv = virtualAmount * virtEffective;
     if (ws + wv <= 1e-6) return momentEmptyReflectionHistory();
 
     float blend = wv / (ws + wv);
-    float coverage = mix(surface.coverage * surfaceConfidence,
-        virt.coverage * virtualConfidence, blend);
+    float coverage = mix(surface.coverage, virtEffective, blend);
     if (surface.coverage > 0.0)
         mapping.position.xy = surfaceUv * vec2(resolution_global);
     if (virt.coverage > 0.0)
         mapping.position.zw = virtualUv * vec2(resolution_global);
     mapping.weightedQ = mat2((1.0 - blend) * vec2(surface.raw.q, surface.filtered.q),
         blend * vec2(virt.raw.q, virt.filtered.q));
+    float blendedInvHit = -1.0;
+    bool sInvValid = specularInvHitValid(surface.invHit);
+    bool vInvValid = specularInvHitValid(virt.invHit);
+    if (sInvValid && vInvValid) blendedInvHit = mix(surface.invHit, virt.invHit, blend);
+    else if (sInvValid) blendedInvHit = surface.invHit;
+    else if (vInvValid) blendedInvHit = virt.invHit;
     return MomentReflectionHistory(momentMix(surface.raw, virt.raw, blend),
         momentMix(surface.filtered, virt.filtered, blend), coverage,
-        mix(surface.hit, virt.hit, blend), mix(surface.roughness, virt.roughness, blend),
+        blendedInvHit, mix(surface.roughness, virt.roughness, blend),
         mix(surface.compatibility, virt.compatibility, blend));
 }
 
@@ -266,30 +301,31 @@ void main() {
     uvec2 p = gl_GlobalInvocationID.xy;
     bool inBounds = all(lessThan(p, resolution_global));
     MomentReflectionMapping mapping = MomentReflectionMapping(vec4(-2.0), mat2(0.0));
-    vec3 metadata = vec3(0.0);
+    vec4 metadata = vec4(0.0, -1.0, 0.0, -1.0);
 #if MOMENT_HISTORY_CAP > 1
     uvec2 geometryWord = uvec2(0u);
 #endif
     if (inBounds) {
         MaxEntGeometry geometry = maxentLoadGeometry(p);
         SpecularMaxEnt noisy;
-        float hitDistance;
+        float rawInvHit;
         uint virtualNormal;
-        readReflMaxEntSample(p, noisy, hitDistance, virtualNormal);
+        readReflMaxEntSample(p, noisy, rawInvHit, virtualNormal);
+        float filteredInvHit = uintBitsToFloat(texelFetch(colortex3, ivec2(p), 0).w);
         MomentState raw = momentEmpty();
         MomentReflectionHistory history = momentEmptyReflectionHistory();
         if (geometry.valid) {
             raw = MomentState(noisy.maxEntY, noisy.CoCg, noisy.maxEntY.w, 1.0);
-            history = momentReprojectReflection(p, geometry, hitDistance, virtualNormal, mapping);
+            history = momentReprojectReflection(p, geometry, filteredInvHit, virtualNormal, mapping);
 #if MOMENT_HISTORY_CAP > 1
             float viewZ = -(mat3(rtModelView) * geometry.position).z;
             uint signature = (specularHistoryMaterialSignature(geometry.materialID) << 2u)
                 | uint(momentDeltaReflection(geometry.roughness))
-                | (uint(momentEnvironmentHit(hitDistance)) << 1u);
+                | (uint(specularInvHitEnvironment(filteredInvHit)) << 1u);
             geometryWord = uvec2(floatBitsToUint(viewZ), signature);
 #endif
         }
-        metadata = vec3(history.coverage, hitDistance, history.compatibility);
+        metadata = vec4(history.coverage, filteredInvHit, history.compatibility, history.invHit);
         imageStore(colorimg6, ivec2(p), momentPack(raw));
         reflectBuffer.data[addr(SPEC_N_LIGHT, p)] = momentPack(history.raw);
 #if defined(MOMENT_FAST_RESPONSE) && MOMENT_SPECULAR_PROBE_MODE != 0
@@ -311,6 +347,7 @@ void main() {
 #endif
     if (!inBounds) return;
     reflectBuffer.data[addr(SPEC_N_MOMENT_REPROJECTION, p)] = uvec4(floatBitsToUint(metadata.x),
-        packHalf2x16(vec2(metadata.y, qIncrease.y)), floatBitsToUint(metadata.z),
+        packHalf2x16(vec2(metadata.y, qIncrease.y)),
+        packHalf2x16(vec2(metadata.z, metadata.w)),
         floatBitsToUint(qIncrease.x));
 }

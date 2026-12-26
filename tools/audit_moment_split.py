@@ -64,8 +64,8 @@ void main() {
     }
     float directionMoment = frame_id == 10 && p.x >= resolution_global.x / 2u ? 0.25 : 0.5;
     float hit = zoomReflection == 3 ? 65504.0 : (zoomReflection > 0 ? 0.5 / -ray.z : 0.5);
-    writeReflMaxEnt(p, SpecularMaxEnt(vec4(0, 0, directionMoment, 1) * reflectEnergy,
-        vec2(0.125, -0.0625) * reflectEnergy), hit, 0.0);
+    writeReflMaxEntSample(p, SpecularMaxEnt(vec4(0, 0, directionMoment, 1) * reflectEnergy,
+        vec2(0.125, -0.0625) * reflectEnergy), specularEncodeInvHit(hit), vec3(0.0, 0.0, 1.0), 0u);
 }
 '''
 
@@ -494,8 +494,9 @@ def run_variant(ctx, fixture, fast, specular_probe_mode=None):
         reflect = np.frombuffer(buffers[3].read(), dtype='u4')
         specular_words = plane(reflect, 4)
         specular_meta = specular_words[center].view('f4')
-        hit, filtered_increase = moment_lanes(specular_words[center][1:2])
-        assert hit == (65504.0 if mode == 3 else 0.5)
+        inv_hit, filtered_increase = moment_lanes(specular_words[center][1:2])
+        expected_inv_hit = 0.0 if mode == 3 else float(np.float16(1.0 / (0.5 + 0.25)))
+        np.testing.assert_allclose(inv_hit, expected_inv_hit, atol=0.005 if mode == 1 else 1e-6)
         np.testing.assert_allclose([diffuse_meta[1], specular_meta[0]], [1.0, 1.0], atol=1e-5)
         optical_q = [optical_diffuse_q, moment_lanes(plane(reflect, 0)[center])[7]]
         np.testing.assert_array_equal(optical_q, [1.0, 1.0])

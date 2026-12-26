@@ -20,6 +20,20 @@ float momentViewAngularVariance(ivec2 pixel, ivec2 size) {
     return max(0.5 * trace, 0.0);
 }
 
+float momentSpecularLobeVariance(float roughness, float pixelVariance) {
+    float r2 = roughness * roughness;
+    float r4 = r2 * r2;
+    return fma(1.0 - r4, pixelVariance, r4);
+}
+
+// Bhattacharyya overlap of two pixel-regularized spherical Gaussian reflection lobes.
+float momentSpecularLobeOverlap(vec3 axisA, float varA, vec3 axisB, float varB) {
+    float sumVar = max(varA + varB, 1e-20);
+    float widthMatch = 2.0 * sqrt(max(varA * varB, 0.0)) / sumVar;
+    vec3 delta = axisA - axisB;
+    return widthMatch * exp(-min(0.25 * dot(delta, delta) / sumVar, 80.0));
+}
+
 float momentSpecularFootprintSharpness(ivec2 p, ivec2 size, float roughness,
         float scatter, float kernelVariance) {
     float r2 = roughness * roughness;

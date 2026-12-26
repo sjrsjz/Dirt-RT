@@ -25,13 +25,13 @@
 #define TERRAIN_DI_RIS_CANDIDATES 4 // Primary diffuse and reflection proposals per shadow ray. 0 disables only primary terrain NEE. [0 1 2 3 4 6 8]
 #define TERRAIN_DI_RIS_STRENGTH 1.0 // Strength of the reprojected denoised lobe when scoring terrain-light proposals. [0.0 0.1 0.25 0.5 0.75 1.0]
 #define PATH_GUIDING_STRENGTH 0.75 // Total guided mixture strength. Cache probes split this probability between stable MaxEnt and validated RIS proposals while retaining at least 10% uniform sampling. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75 0.8 0.85 0.9 0.925 0.95 0.975 0.99 0.999]
-#define SPECULAR_PATH_GUIDING_STRENGTH 0.5 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
+#define SPECULAR_PATH_GUIDING_STRENGTH 0.0 // Previous denoised q*Li guiding strength for primary non-delta reflection paths. The actual probability is reduced by directional concentration and valid reprojection coverage, then capped at 0.75. [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.75]
 #define SUN_PATH_ROTATION 30.0 // Latitude-like sun path tilt. 30 degrees is the clear-sky spring reference used by the atmosphere calibration. [0 15 30 45 60 75 90]
 #define ATMOSPHERE_LUT // Physically based Overworld atmosphere and aerial perspective.
 #define VOLUMETRIC_FOG // Half-resolution solar single scattering in Overworld air.
 #define VOLUMETRIC_FOG_EXTINCTION 0.0025 // Clear-weather fog extinction per block at or below sea level. [0.0005 0.001 0.0015 0.0025 0.004 0.006 0.009]
 #define VOLUMETRIC_FOG_DISTANCE 128.0 // Fog radius across the sun axis and away from the sun, in blocks. [48.0 64.0 96.0 128.0 192.0 256.0]
-#define END_SKYBOX 1 // End skybox rendering. 1 = custom rune-ring skybox with FBM nebula background (higher GPU cost). 0 = fall back to atmospheric scattering + NEE (faster). [0 1]
+#define END_SKYBOX 0 // End skybox rendering. 1 = custom rune-ring skybox with FBM nebula background (higher GPU cost). 0 = fall back to atmospheric scattering + NEE (faster). [0 1]
 
 // -- Material --
 #define RT_ENTITY_PBR 1 // Use entity LabPBR maps from Vulkanite. [0 1]

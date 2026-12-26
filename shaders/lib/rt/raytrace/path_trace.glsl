@@ -59,7 +59,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     #ifdef FIRST_LOBE_REFLECTION
     vec3 primaryGeometryNormal, primaryMacroNormal;
     vec3 firstQLiResponse;
-    float reflectionHitDistance = 0.0;
+    float reflectionInvHit = -1.0;
     uint reflectionVirtualNormal = 0u;
     #endif
 
@@ -156,7 +156,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             writeDiffuseSurfaceInvalid(xy);
             invalidatePreparedDiffuseHistory(xy, cam.frameId);
             #else
-            writeReflMaxEntSample(xy, emptySpecularMaxEnt(), 0.0, rd, 0u);
+            writeReflMaxEntSample(xy, emptySpecularMaxEnt(), -1.0, rd, 0u);
             #endif
             return;
         }
@@ -256,10 +256,11 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
             SurfaceRayPayload hit = traceSurfaceRay(ro_i, rd_i);
             float t2 = hit.distance;
 
-            // Distance of the actual noisy specular sample. This replaces the
-            // unrelated extra ray previously traced along a fitted direction.
+            // Inverse distance 1 / (d + d0) of the actual noisy specular sample
+            // (0.0 for sky hits, -1.0 when no continuation ray is traced).
             #if defined(FIRST_LOBE_REFLECTION)
-            if (depth == 1) reflectionHitDistance = t2 > -0.5 ? t2 : VPROJDIST_SKY;
+            if (depth == 1)
+                reflectionInvHit = t2 > -0.5 ? 1.0 / (max(t2, 0.0) + SPECULAR_INV_HIT_OFFSET) : 0.0;
             #endif
 
             // --- Miss -> sky ---
@@ -489,7 +490,7 @@ void Trace(uvec2 xy, vec3 ro, vec3 rd, vec3 lightDir) {
     #if defined(FIRST_LOBE_DIFFUSE)
     writeDiffuseOutput(xy, firstScatterDirection, L_indirect);
     #else
-    writeReflectionOutput(xy, firstScatterDirection, reflectionHitDistance,
+    writeReflectionOutput(xy, firstScatterDirection, reflectionInvHit,
         L_indirect, firstQLiResponse, reflectionVirtualNormal);
     #endif
 }

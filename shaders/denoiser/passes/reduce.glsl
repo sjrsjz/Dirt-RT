@@ -89,7 +89,7 @@ void main() {
                     // Keep the corrected q until momentAverage bounds the probe packet.
                     old.q += qIncrease;
                     momentAdd(history, old, historyWeight);
-                    retentionMass += historyWeight * uintBitsToFloat(reprojection.z);
+                    retentionMass += historyWeight * unpackHalf2x16(reprojection.z).x;
                 }
             }
             if (!rawValid) continue;
