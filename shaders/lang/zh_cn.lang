@@ -221,6 +221,14 @@ option.VPROJDIST_SKY.comment = 降噪器用来标识天空无穷远命中的虚�
 # ===========================================================================
 # 6. 泛光与镜头
 # ===========================================================================
+option.TAA_ENABLED = 时域抗锯齿 (TAA)
+option.TAA_ENABLED.comment = 开启 16 帧 Halton 亚像素相机抖动与后置时域抗锯齿（在对数亮度 HDR 空间内于泛光与色调映射前解析），消除几何锯齿与亚像素闪烁。
+value.TAA_ENABLED.0 = 关
+value.TAA_ENABLED.1 = 开
+
+option.TAA_SHARPENING = TAA 对比度自适应锐化 (CAS)
+option.TAA_SHARPENING.comment = 在 TAA 解析后施加对比度自适应锐化，还原清晰的方块纹理细节，同时在高对比边缘与高光处自动衰减以避免振铃与光晕。
+
 option.BLOOM_MIX = 泛光强度
 option.BLOOM_MIX.comment = 最终画面中泛光的混合比例。设为 0 关闭泛光，过高会冲淡画面对比度。
 

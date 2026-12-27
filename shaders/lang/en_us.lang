@@ -221,6 +221,14 @@ option.VPROJDIST_SKY.comment = Virtual distance (meters) tagging sky hits in spe
 # ===========================================================================
 # 6. Bloom & Lens
 # ===========================================================================
+option.TAA_ENABLED = Temporal Anti-Aliasing (TAA)
+option.TAA_ENABLED.comment = Enables 16-sample Halton sub-pixel camera jitter and post-process temporal anti-aliasing in log-luminance HDR space before bloom and tone mapping.
+value.TAA_ENABLED.0 = Off
+value.TAA_ENABLED.1 = On
+
+option.TAA_SHARPENING = TAA Sharpening (CAS)
+option.TAA_SHARPENING.comment = Contrast-adaptive sharpening applied right after TAA resolve to restore crisp texture detail without ringing or highlight halos.
+
 option.BLOOM_MIX = Bloom Strength
 option.BLOOM_MIX.comment = Overall bloom blend weight. Set to 0 to disable; excessive values wash out local contrast.
 

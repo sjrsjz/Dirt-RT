@@ -66,6 +66,10 @@
 
 #include "/denoiser/settings.glsl"
 
+// -- Anti-Aliasing (Post-TAA) --
+#define TAA_ENABLED 1 // Post-process temporal anti-aliasing with sub-pixel camera jitter. [0 1]
+#define TAA_SHARPENING 0.35 // Contrast-adaptive sharpening strength after TAA resolve. 0 disables sharpening. [0.0 0.1 0.2 0.25 0.35 0.5 0.65 0.8 1.0]
+
 // -- Bloom --
 #define CAMERA_VIGNETTE_STRENGTH 0.5 // Mix weight of the RT-projection/FOV-aware cos^4 lens falloff. 0 = off, 1 = ideal cos^4 falloff. [0.0 0.1 0.2 0.25 0.3 0.4 0.5 0.6 0.75 1.0]
 #define BLOOM_MIX 0.15 // Bloom blend strength. 0 = off (scene only), 1 = full bloom. [0.0 0.05 0.1 0.15 0.2 0.25 0.3 0.4 0.5 0.6 0.8 1.0]

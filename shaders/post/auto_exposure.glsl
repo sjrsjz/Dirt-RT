@@ -123,6 +123,8 @@ void main() {
         neuralExposure = adaptExposureState(
             neuralExposure, targetNeuralExposure, neuralSpeed);
     }
+    // Save the exposure actually used by this frame's TAA before updating for next frame.
+    prevAvgExposure = avgExposure;
     avgExposure = clamp(
         pupilExposure * neuralExposure,
         MIN_TOTAL_EXPOSURE,

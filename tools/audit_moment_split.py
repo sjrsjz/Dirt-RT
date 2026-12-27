@@ -183,7 +183,7 @@ def probe_response(current, history, matching, strength):
         y2 = state[..., 3] ** 2
         population = (1.0-q2)*np.maximum(state[..., 6] ** 2-y2, 0.0) + q2*1.8594836**2*y2
         directional = population + np.maximum(y2 - np.sum(state[..., :3] ** 2, axis=-1), 0.0)
-        return q2[..., None] * np.stack((population, directional), axis=-1)
+        return np.stack((population, directional), axis=-1)
 
     difference = current.astype('f8') - history
     variance_sum = variance(current.astype('f8')) + variance(history.astype('f8'))

@@ -45,6 +45,12 @@ layout(std430, set = 3, binding = 1) buffer FrameData {
     vec2 solarFogWarpCenter;
     uvec2 solarFogWarpFrame;
 #endif
+    // Current and previous sub-pixel TAA jitter in RT pixel units [-0.5, 0.5],
+    // plus previous frame's exposure for exposure-consistent TAA history reuse.
+    vec2 rtTaaJitterCur;
+    vec2 rtTaaJitterPrev;
+    float prevAvgExposure;
+    float taaReserved0;
 };
 
 #endif // FRAME_DATA_GLSL

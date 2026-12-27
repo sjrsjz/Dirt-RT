@@ -72,6 +72,8 @@ void publishRtCameraState(RtCameraMatrices current) {
     rtViewProjection = current.viewProjection;
     rtInverseViewProjection = inverse(current.viewProjection);
     rtProjectionParams = current.projectionParams;
+    rtTaaJitterPrev = rtTaaJitterCur;
+    rtTaaJitterCur = rtTaaJitter(cam.frameId);
     world_type_global = int(cam.world_type);
     frame_id = int(cam.frameId);
     eye_medium_global = cam.flags & 3u;

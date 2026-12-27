@@ -30,7 +30,7 @@ Use a LabPBR resource pack for textured normals, roughness, metals, and emission
 
 ## Shader settings
 
-In the 26.3 development build, **Moment Denoiser** controls reflection detail and light response. **Specular Direction Rejection** defaults to `4.0`. Terrain light sampling is under **Ray Tracing**, and **Entity LabPBR** is under **Material**. [Denoiser settings](shaders/denoiser/README.md)
+In the 26.3 development build, **Moment Denoiser** controls reflection detail and light response. **Specular Direction Rejection** defaults to `0.25`. Terrain light sampling is under **Ray Tracing**, and **Entity LabPBR** is under **Material**. [Denoiser settings](shaders/denoiser/README.md)
 
 The development build enables **Terrain Light BVH** and **Entity LabPBR** by default. They require Vulkanite `0.0.8-vulkan.2` and `0.0.8-vulkan.3` respectively, or compatible builds. Turn off the corresponding option on earlier builds.
 

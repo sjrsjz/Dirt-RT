@@ -4,6 +4,7 @@
 #include "/lib/buffers/buffer_io.glsl"
 #include "/lib/constants.glsl"
 #include "/lib/debug/view_ids.glsl"
+#include "/lib/post_processing/taa_common.glsl"
 #ifdef ATMOSPHERE_LUT
 #include "/lib/atmosphere/integrate.glsl"
 #endif
@@ -17,6 +18,10 @@ uniform sampler2D colortex0; // RT scene colour
 uniform sampler2D colortex7; // entity/DH overlay colour (rgb)
 uniform sampler2D colortex8; // linear depth:  >0 = entity (distance),
 //               ==0 = no overlay
+#if TAA_ENABLED && DEBUG_VIEW == DEBUG_VIEW_OUTPUT_COMPOSITE
+uniform sampler2D taaHistoryA_Sampler;
+uniform sampler2D taaHistoryB_Sampler;
+#endif
 
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 fragColor;
@@ -33,8 +38,18 @@ vec3 applyCameraVignette(vec3 hdrColor, vec2 uv) {
 }
 
 void main() {
-    uvec2 xy = uvec2(gl_FragCoord.xy);
+    ivec2 pix = ivec2(gl_FragCoord.xy);
+    uvec2 xy = uvec2(pix);
+#if TAA_ENABLED && DEBUG_VIEW == DEBUG_VIEW_OUTPUT_COMPOSITE
+    bool readA = (uint(frame_id) & 1u) == 0u;
+    ivec2 size = ivec2(resolution_global);
+    vec3 taaComp = readA
+        ? taaApplyCas(taaHistoryA_Sampler, pix, size, float(TAA_SHARPENING))
+        : taaApplyCas(taaHistoryB_Sampler, pix, size, float(TAA_SHARPENING));
+    vec4 scene = vec4(taaDecompress(taaComp, max(avgExposure, 1e-4)), 1.0);
+#else
     vec4 scene = texture(colortex0, texCoord);
+#endif
 #if DEBUG_VIEW_VARIANCE_DIAGNOSTIC || DEBUG_VIEW == DEBUG_VIEW_VOLUME_FOG_DEPTH
     fragColor = vec4(scene.rgb, 1.0);
     return;

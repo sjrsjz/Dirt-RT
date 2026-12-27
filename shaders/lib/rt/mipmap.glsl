@@ -19,9 +19,23 @@ struct RtTextureEllipse {
 };
 
 vec2 rtTaaJitter(uint frameId) {
-    // float phase = float((frameId & 0xffffu) + 1u);
-    // return fract(phase * vec2(0.754877666, 0.569840291)) - 0.5;
+#if TAA_ENABLED && DEBUG_VIEW == 0
+    // 16-sample Halton(2, 3) cycle centered in [-0.5, 0.5] RT pixels.
+    uint idx = (frameId & 15u) + 1u;
+    float hx = 0.0, bx = 0.5;
+    for (uint n = idx; n > 0u; n >>= 1u) {
+        if ((n & 1u) != 0u) hx += bx;
+        bx *= 0.5;
+    }
+    float hy = 0.0, by = 1.0 / 3.0;
+    for (uint n = idx; n > 0u; n /= 3u) {
+        hy += float(n % 3u) * by;
+        by *= (1.0 / 3.0);
+    }
+    return vec2(hx, hy) - 0.5;
+#else
     return vec2(0.0);
+#endif
 }
 
 float rtPixelConeSpread(vec3 corner0, vec3 corner1, vec3 corner2,
